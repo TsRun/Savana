@@ -54,3 +54,9 @@
 - **Options envisagées** : raccourcis globaux en permanence ; raccourcis globaux seulement pendant que le dialogue d'identifiants est ouvert ; autre combinaison de touches (Ctrl+Alt+U...).
 - **Choix** : Ctrl+U / Ctrl+P globaux, actifs uniquement tant que le dialogue d'identifiants est ouvert.
 - **Pourquoi** : l'utilisateur garde les mêmes touches qu'il connaît, utilisables depuis le Riot Client. Le reste du temps, Ctrl+P (imprimer) et Ctrl+U restent libres pour les autres applications.
+
+## 2026-12-21 : contexte partagé entre agents IA
+
+- **Question** : où ranger les règles et les décisions du dépôt pour que tous les outils d'IA les lisent, pas seulement Claude Code ?
+- **Choix** : `AGENTS.md` devient la source unique (règles et commandes), `CLAUDE.md` ne fait que l'importer, et le journal des décisions passe de `docs/` à la racine (`DECISIONS.md`).
+- **Pourquoi** : une seule copie à tenir à jour, visible dès la racine. `docs/` étant publié par GitHub Pages, les décisions n'y figurent plus.

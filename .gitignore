@@ -21,6 +21,9 @@ storage/
 .env.production
 .env.development
 
+# Préférences Claude Code personnelles
+CLAUDE.local.md
+
 # Logs
 logs/
 *.log
