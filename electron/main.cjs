@@ -6,6 +6,7 @@ const { exec } = require('child_process');
 const { promisify } = require('util');
 const { killRiotClient, getAllPossibleRiotPaths, launchLeague, launchRiotClientOnly, getRiotClientExecutable } = require('./riotTokens.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
+const { createNotes } = require('./notes.cjs');
 const { autoUpdater } = require('electron-updater');
 
 const execAsync = promisify(exec);
@@ -58,7 +59,7 @@ function createWindow() {
       spellcheck: false,
     },
     icon: path.join(__dirname, '../public/SavanaLogo.jpg'),
-    backgroundColor: '#0a0a0f',
+    backgroundColor: '#1d1e21',
     title: 'Savana',
     show: false,
     paintWhenInitiallyHidden: true,
@@ -614,7 +615,7 @@ ipcMain.handle('load-session', async (event, { filename }) => {
     const restored = injectSession(sessionContent, possiblePaths, '[Load]');
     if (!restored) throw new Error('Dossier Data Riot introuvable');
 
-    send('Lancement de League...');
+    send('Ouverture de LoL...');
     console.log('[Load] Launching League...');
     await launchLeague();
     console.log('[Load] League launch command sent');
@@ -637,7 +638,7 @@ ipcMain.handle('load-session', async (event, { filename }) => {
         await launchLeague();
         lastLaunch = Date.now();
       }
-      send(`Lancement de League... ${Math.floor((Date.now() - startTime) / 1000)}s`);
+      send(`Ouverture de LoL... ${Math.floor((Date.now() - startTime) / 1000)} s`);
       await sleep(1000);
     }
     console.log(leagueStarted ? '[Load] League client detected' : '[Load] Timeout — League not detected');
@@ -676,7 +677,7 @@ async function countRiotClientUi() {
 
 // Load session but only open Riot Client (not League) — for bulk save-all flow
 ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 30000, label = '' }) => {
-  const prefix = label ? `${label} — ` : '';
+  const prefix = label ? `${label} : ` : '';
   const send = (message) => {
     if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: `${prefix}${message}` });
   };
@@ -702,7 +703,7 @@ ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 300
     const restored = injectSession(sessionContent, possiblePaths, '[RiotOnly]');
     if (!restored) throw new Error('Dossier Data Riot introuvable');
 
-    send('Lancement Riot Client...');
+    send('Ouverture de Riot...');
     console.log('[RiotOnly] Launching Riot Client...');
     await launchRiotClientOnly();
 
@@ -722,7 +723,7 @@ ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 300
         break;
       }
       const elapsed = Math.floor((Date.now() - startTime) / 1000);
-      send(`Attente Riot Client... ${elapsed}s / ${timeoutSec}s`);
+      send(`Attente de Riot... ${elapsed} s sur ${timeoutSec}`);
       await sleep(1000);
     }
     if (!clientStarted) console.log('[RiotOnly] Timeout — Riot Client not detected');
@@ -761,7 +762,7 @@ ipcMain.handle('launch-riot-only', async () => {
 
 // Wait for Riot Client to be connected
 ipcMain.handle('wait-riot-client', async (event, { timeout = 60000, label = '' }) => {
-  const prefix = label ? `${label} — ` : '';
+  const prefix = label ? `${label} : ` : '';
   const send = (message) => {
     if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: `${prefix}${message}` });
   };
@@ -776,7 +777,7 @@ ipcMain.handle('wait-riot-client', async (event, { timeout = 60000, label = '' }
     const count = await countRiotClientUi();
     if (count >= 1) { idle(); return { connected: true }; }
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
-    send(`Attente connexion... ${elapsed}s / ${timeoutSec}s`);
+    send(`Attente de la connexion... ${elapsed} s sur ${timeoutSec}`);
     await sleep(1000);
   }
   idle();
@@ -818,7 +819,7 @@ ipcMain.handle('get-saved-sessions', async () => {
 
 ipcMain.handle('reset-riot-client', async () => {
   try {
-    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: 'Arrêt des processus (2s)...' });
+    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: 'Fermeture de Riot...' });
     await killRiotClient();
     await sleep(1000);
 
@@ -835,7 +836,7 @@ ipcMain.handle('reset-riot-client', async () => {
     }
 
     const clientPath = getRiotClientExecutable() || 'C:\\Riot Games\\Riot Client\\RiotClientServices.exe';
-    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: 'Lancement du client...' });
+    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: 'Ouverture de Riot...' });
     try {
       exec(`"${clientPath}"`);
     } catch (execErr) { }
@@ -911,6 +912,9 @@ app.whenReady().then(() => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
     }
   });
+  const notes = createNotes(path.join(app.getPath('userData'), 'notes.json'));
+  ipcMain.handle('notes:get-all', () => notes.getAll());
+  ipcMain.handle('notes:set', (event, key, text) => notes.set(key, text));
   createWindow();
   lolSettings.start();
 

@@ -117,6 +117,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onState: (callback) => ipcRenderer.on('lol-settings:state', (_event, state) => callback(state))
   },
 
+  // Notes des comptes, par clé de compte (electron/notes.cjs)
+  notes: {
+    getAll: () => ipcRenderer.invoke('notes:get-all'),
+    set: (key, text) => ipcRenderer.invoke('notes:set', key, text)
+  },
+
   // Vérifier si on est dans Electron
   isElectron: true,
 

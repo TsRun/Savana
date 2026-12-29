@@ -29,7 +29,7 @@ npm run release          # Build the Windows installer and publish it to GitHub 
 node server/scripts/cleanup_ranks.js   # Wipe all local rank data
 ```
 
-- **Test**: `npm test` (`node --test`, only covers `electron/lolSettings` against a fake LoL client).
+- **Test**: `npm test` (`node --test`, covers `electron/lolSettings` against a fake LoL client, and `electron/notes.cjs`).
 - **Lint, typecheck**: none configured.
 - **Migrate**: no command. Migrations run in `initDb()` when the backend starts. The `init-db`, `check-db` and `migrate-db` npm scripts point to files that no longer exist.
 - **Push to `master`**: no CI workflow, but it redeploys the landing page (Vercel) and GitHub Pages (served from `docs/`, so everything in that folder is public).
@@ -42,7 +42,7 @@ Three processes work together:
 
 2. **Express backend** (`server/server.js`): Runs on port 3000 (dev) or a dynamic port (prod). Uses sql.js for SQLite with file persistence. In production, sends its port to Electron via `process.send({ type: 'PORT', port })` and serves the Vue frontend as static files. Routes: `auth`, `smurfs`, `friends`, `preferences`, `settings`, `data`, `riotClient`.
 
-3. **Vue 3 frontend** (`src/`): Served by Vite in dev (port 5173, proxies `/api` to backend) or by Express in production. Uses `src/composables/useApi.js` to resolve the API base URL: if loaded over HTTP it uses relative `/api`, otherwise fetches the port from Electron IPC.
+3. **Vue 3 frontend** (`src/`): Served by Vite in dev (port 5173, proxies `/api` to backend) or by Express in production. Uses `src/composables/useApi.js` to resolve the API base URL: if loaded over HTTP it uses relative `/api`, otherwise fetches the port from Electron IPC. `App.vue` only wires things together: state and actions live in `src/composables/` (`useAccounts`, `useFriends`, `useSessions`, `useRefresh`...), screens in `src/components/` (`TopBar`, `AccountsView` with `AccountRow` and `AccountPanel`, `FriendsView`), LoL formatting in `src/utils/`.
 
 ### Data flow
 
@@ -63,9 +63,13 @@ Three processes work together:
 - Invariants: LoL is written to only by `apply()` and `putBack()`, called by a click, never by the polling loop. Each write needs a Savana account, a saved backup, `ready === true` and phase `None`/`Lobby`. A backup only goes back to the account it came from. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
 - The account list comes from the Vue app (`src/composables/useLolSettings.js`), so accounts are only known once the user is logged in.
 
+### Account notes
+
+`electron/notes.cjs` stores them in `{userData}/notes.json`, keyed by `session_key`, over IPC (`notes:*`). They are not in the DB nor in exports.
+
 ### IPC bridge
 
-`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), resetRiotClient, getApiConfig, `lolSettings` (save, apply, history, put back), and a `launch-status` event listener for loading overlays.
+`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), resetRiotClient, getApiConfig, `lolSettings` (save, apply, history, put back), `notes`, and a `launch-status` event listener for the status bar.
 
 ## Database
 
@@ -87,7 +91,7 @@ Uses a `.env` file at the project root in dev (see `.env.example`):
 
 ## Design system
 
-L'UI suit le système de design documenté dans `docs/DESIGN.md` (tokens dans `src/style.css`). Toute modification visuelle doit le respecter : pas de couleurs/z-index en dur, styles partagés (`.btn`, `.select-input`, modals, toasts) dans `style.css` uniquement, un seul style de focus (`--focus-ring`).
+L'UI suit le système de design documenté dans `docs/DESIGN.md` (tokens dans `src/style.css`). Toute modification visuelle doit le respecter : pas de couleurs/z-index en dur, styles partagés (`.btn`, `.field-box`) dans `style.css` uniquement, fenêtres par `AppDialog` et `useConfirm`, messages par `useToasts`, un seul style de focus (`--focus-ring`).
 
 ## Key patterns
 
@@ -96,7 +100,7 @@ L'UI suit le système de design documenté dans `docs/DESIGN.md` (tokens dans `s
 - **Session age tracking**: the saved session file's mtime gives its age (`get-saved-sessions`); UI warns if >7 days old
 - **Stats per queue**: smurf `stats_json` is `{ soloq, flex }` (missing key = never computed, `null` = no games). Legacy shapes (`stats_30_soloq`, friend `stats`/`filter`) are normalized at read time by `normalizeSmurfStats` / `normalizeFriendStats`
 - **API errors never erase data**: a failed queue keeps its previous stats, an unranked/failed league call keeps the previous rank (accounts and friends alike)
-- **Frameless window**: Custom titlebar is rendered in Vue (`src/App.vue`), window controls go through IPC
+- **Frameless window**: The top bar (`src/components/TopBar.vue`) is also the title bar, window controls go through IPC
 
 ## Build output
 

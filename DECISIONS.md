@@ -78,3 +78,20 @@
 - **Identification** : le PUUID de la base dépend de la clé d'API Riot, et rien ne garantit qu'il soit le même que celui du client. Savana compare donc le PUUID, puis le Riot ID, et retient ensuite le PUUID du client pour survivre aux renommages. Un compte absent de Savana n'est jamais modifié.
 - **Plusieurs bases sur le même poste** : la version de dev, la version installée et les utilisateurs Savana locaux partagent le dossier `lol-settings`. Chacun a ses propres « Mes réglages » ; ceux des autres sont ignorés, sans être effacés. Seuls les anciens réglages, rangés par compte LoL, sont communs.
 - **Version d'essai** : ses sauvegardes sont reprises, et son compte modèle devient « Mes réglages ». Ses fichiers restent en place.
+
+## 2026-12-29 : interface refaite en liste
+
+- **Question** : quelle interface pour remplacer les cartes, la barre latérale et le style « éditorial » ?
+- **Raison** : l'ancienne interface, toute l'application, ne plaisait pas à Mathis. Mathis a choisi la direction « liste » sur maquettes.
+- **Choix** : une ligne par compte, un panneau à droite pour le compte sélectionné, une seule barre en haut qui sert aussi de barre de titre. Charte dans `docs/DESIGN.md`.
+- **Effets pour l'utilisateur** :
+  - Plus de carte qui se retourne : identifiants et notes se modifient dans le panneau, avec un bouton pour enregistrer.
+  - Le bouton de la ligne dit l'état : « Se connecter », « Connecté » (seulement si le client LoL le confirme) ou « Session à refaire » (absente ou de plus de 7 jours).
+  - Les réglages LoL suivent le compte sélectionné et ne s'écrivent que s'il est connecté à LoL.
+  - Une actualisation qui n'a mis à jour aucun compte affiche une erreur, au lieu d'annoncer une réussite.
+
+## 2026-12-29 : notes des comptes dans un fichier local
+
+- **Question** : les notes saisies n'étaient enregistrées nulle part et disparaissaient à la fermeture.
+- **Options envisagées** : une colonne dans la base (écarté : la refonte ne devait pas changer la base ni le format d'export) ; un fichier local.
+- **Choix** : `{userData}/notes.json`, rangé par clé de compte. Contrepartie : les notes ne sont pas dans l'export.
