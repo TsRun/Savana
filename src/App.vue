@@ -45,6 +45,15 @@
             </svg>
             <span>Friends</span>
           </a>
+          <a v-if="lolSettings.available" href="#" class="nav-item" :class="{ active: currentView === 'lol-settings' }" @click.prevent="currentView = 'lol-settings'">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2" />
+              <circle cx="16" cy="6" r="2" />
+              <circle cx="8" cy="12" r="2" />
+              <circle cx="16" cy="18" r="2" />
+            </svg>
+            <span>Réglages LoL</span>
+          </a>
         </nav>
         <div class="sidebar-footer">
           <div class="data-actions">
@@ -158,6 +167,12 @@
         </div>
       </main>
       
+      <!-- VIEW: RÉGLAGES LOL -->
+      <main v-if="currentView === 'lol-settings'" class="main-content">
+        <header class="content-header"><h1 class="page-title">Réglages LoL</h1></header>
+        <LolSettingsPanel :lol="lolSettings" />
+      </main>
+
       <!-- VIEW: FRIENDS -->
       <main v-if="currentView === 'friends'" class="main-content">
         <FriendsView
@@ -430,6 +445,8 @@ const isElectron = computed(() => {
   return api.platform !== 'linux';
 });
 import { useApi } from './composables/useApi';
+import { useLolSettings } from './composables/useLolSettings';
+import LolSettingsPanel from './components/LolSettingsPanel.vue';
 
 const { apiUrl, initApi } = useApi();
 
@@ -567,6 +584,8 @@ const showToast = (message, type = 'info') => {
   toasts.value.push({ id, message, type });
   setTimeout(() => { toasts.value = toasts.value.filter(t => t.id !== id); }, 3000);
 };
+
+const lolSettings = useLolSettings({ smurfs });
 
 const checkAuth = async () => {
   try {

@@ -5,6 +5,7 @@ const os = require('os');
 const { exec } = require('child_process');
 const { promisify } = require('util');
 const { killRiotClient, getAllPossibleRiotPaths, launchLeague, launchRiotClientOnly, getRiotClientExecutable } = require('./riotTokens.cjs');
+const { setupLolSettings } = require('./lolSettings/index.cjs');
 const { autoUpdater } = require('electron-updater');
 
 const execAsync = promisify(exec);
@@ -12,6 +13,7 @@ const execAsync = promisify(exec);
 let backendPort = null;
 let mainWindow;
 let serverProcess;
+let lolSettings;
 
 // =====================================================
 // PERFORMANCE FLAGS (Windows)
@@ -902,7 +904,15 @@ ipcMain.handle('restore-riot-session', async () => {
 
 app.whenReady().then(() => {
   sealLegacySessions();
+  lolSettings = setupLolSettings({
+    ipcMain,
+    userDataDir: app.getPath('userData'),
+    send: (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+    }
+  });
   createWindow();
+  lolSettings.start();
 
   if (app.isPackaged) {
     autoUpdater.on('update-available', (info) => {
@@ -941,6 +951,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', () => {
+  lolSettings?.stop();
   stopBackendServer();
 });
 
