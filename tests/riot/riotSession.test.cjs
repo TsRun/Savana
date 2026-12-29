@@ -18,7 +18,7 @@ beforeEach(() => {
     startRiot: async () => { steps.push(`ouvert avec ${fs.existsSync(file) ? fs.readFileSync(file) : 'personne'}`); },
     isRiotOpen: async () => true,
     isAborted: () => false,
-    report: (message) => { steps.status = message; },
+    report: (message) => { steps.status = message; steps.shown ||= !!message; },
     now: () => time,
     sleep: async (ms) => { time += ms; }
   };
@@ -53,4 +53,21 @@ test('session de départ : remise sans toucher aux autres fichiers de Riot, erre
   lockFile();
   await assert.rejects(createRiotSession(riot).putBack('départ'));
   await assert.rejects(createRiotSession({ ...riot, dataDirs: () => [path.join(dir, 'absent')] }).putBack('départ'), /introuvable/);
+});
+
+test('l\'étape affichée est effacée même en cas d\'échec ou d\'arrêt', async () => {
+  const broken = async () => { throw new Error('Riot Client introuvable'); };
+  const runs = [
+    [{}, s => s.signOut()],
+    [{ startRiot: broken }, s => s.signOut()],
+    [{ closeRiot: broken }, s => s.openWith('compte B', { timeout: 5000 })],
+    [{ isAborted: () => true }, s => s.openWith('compte B', { timeout: 5000 })],
+    [{ isRiotOpen: async () => false }, s => s.openWith('compte B', { timeout: 5000 })]
+  ];
+  for (const [changes, run] of runs) {
+    steps.shown = false;
+    await run(createRiotSession({ ...riot, ...changes })).catch(() => {});
+    assert.equal(steps.shown, true);
+    assert.equal(steps.status, null);
+  }
 });

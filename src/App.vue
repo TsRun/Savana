@@ -32,6 +32,7 @@ import { useLolSettings } from './composables/useLolSettings';
 import { useRefresh } from './composables/useRefresh';
 import { useRiotKey } from './composables/useRiotKey';
 import { useToasts } from './composables/useToasts';
+import { useUpdate } from './composables/useUpdate';
 import { splitRiotId } from './utils/riot';
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
@@ -147,13 +148,7 @@ async function onFriendAdded(riotId) {
 
 // === MISE À JOUR DE L'APPLICATION ===
 
-const update = ref(null); // { status: 'downloading' | 'ready', version, percent }
-desktop?.onUpdateStatus((next) => {
-  const before = update.value;
-  update.value = { ...before, ...next };
-  if (!before) showToast(`Mise à jour${next.version ? ` ${next.version}` : ''} en téléchargement`, 'info');
-  if (next.status === 'ready' && before?.status !== 'ready') showToast('Mise à jour prête à installer', 'success');
-});
+const { update } = useUpdate();
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);

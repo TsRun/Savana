@@ -41,23 +41,31 @@ function createRiotSession({
     }
   };
 
+  /** Efface l'étape affichée, que l'opération réussisse, échoue ou soit arrêtée. */
+  const withSteps = async (run) => {
+    try {
+      return await run();
+    } finally {
+      report(null);
+    }
+  };
+
   return {
     read,
     write,
 
     /** Rouvre Riot sans compte. */
-    async signOut() {
+    signOut: () => withSteps(async () => {
       report('Fermeture de Riot...');
       await closeRiot();
       await sleep(1500);
       erase();
       report('Ouverture de Riot...');
       await startRiot();
-      report(null);
-    },
+    }),
 
     /** Ouvre Riot, sans LoL, avec cette session. Rend false si l'utilisateur a arrêté, sinon { clientStarted }. */
-    async openWith(content, { timeout, label = '' }) {
+    openWith: (content, { timeout, label = '' }) => withSteps(async () => {
       const step = (message) => report(label ? `${label} : ${message}` : message);
       step('Fermeture de Riot...');
       await closeRiot();
@@ -69,16 +77,12 @@ function createRiotSession({
       const start = now();
       while (now() - start < timeout) {
         if (isAborted()) return false;
-        if (await isRiotOpen()) {
-          report(null);
-          return { clientStarted: true };
-        }
+        if (await isRiotOpen()) return { clientStarted: true };
         step(`Attente de Riot... ${Math.floor((now() - start) / 1000)} s sur ${Math.floor(timeout / 1000)}`);
         await sleep(1000);
       }
-      report(null);
       return { clientStarted: false };
-    },
+    }),
 
     /** Remet cette session et rouvre Riot. */
     async putBack(content) {

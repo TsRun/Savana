@@ -501,7 +501,6 @@ ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 300
     return opened ? { success: true, ...opened } : { success: false, error: 'aborted' };
   } catch (error) {
     console.error('[RiotOnly] Error:', error.message);
-    sendLaunchStatus(null);
     return { success: false, error: error.message };
   }
 });
@@ -513,7 +512,6 @@ ipcMain.handle('launch-riot-only', async () => {
     return { success: true };
   } catch (error) {
     console.error('[LaunchClean] Error:', error.message);
-    sendLaunchStatus(null);
     return { success: false, error: error.message };
   }
 });
@@ -638,6 +636,7 @@ app.whenReady().then(() => {
     });
     autoUpdater.on('error', (err) => {
       console.log('[AutoUpdater] Error:', err.message);
+      if (mainWindow) mainWindow.webContents.send('update-status', { status: 'error' });
     });
     autoUpdater.checkForUpdatesAndNotify().catch(err => {
       console.log('[AutoUpdater] Pas de mise à jour disponible:', err.message);
