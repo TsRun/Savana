@@ -105,6 +105,7 @@ const askManualLogin = async (account, { title, intro = '', cancelText, thirdTex
     ]
   });
   done = true;
+  if (action !== 'confirm') return action; // annulé ou passé : rien de ce qui est saisi n'est gardé
 
   const username = data.username.trim();
   const password = data.password.trim();

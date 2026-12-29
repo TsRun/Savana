@@ -43,6 +43,10 @@ router.post('/', requireAuth, async (req, res) => {
             return res.status(404).json({ error: 'Joueur introuvable' });
         }
 
+        if (db.getUserFriends(userId).some(f => f.puuid === puuid)) {
+            return res.status(409).json({ error: 'Cet ami est déjà dans ta liste' });
+        }
+
         const friendId = db.addFriend(userId, puuid, riotId);
         enqueueSync('friend', friendId);
 

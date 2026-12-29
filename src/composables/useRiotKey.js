@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import { useApi } from './useApi';
 import { useToasts } from './useToasts';
 import { useConfirm } from './useConfirm';
@@ -7,6 +8,9 @@ const { request } = useApi();
 const { showToast } = useToasts();
 const { showConfirm } = useConfirm();
 const { refreshAccounts } = useRefresh();
+
+/** Sans clé API Riot, rien à actualiser. Vrai aussi quand le serveur n'a pas pu répondre. */
+const hasKey = ref(false);
 
 /** @param {string} [current] clé actuelle, masquée. Rend true si une clé est enregistrée. */
 const askRiotKey = async (current) => {
@@ -34,6 +38,7 @@ const askRiotKey = async (current) => {
     }
     try {
       await request('/settings/riot-key', { method: 'PUT', body: { key: typed } });
+      hasKey.value = true;
       showToast('Clé API enregistrée', 'success');
       return true;
     } catch (err) {
@@ -46,9 +51,11 @@ const askRiotKey = async (current) => {
 async function checkRiotKey() {
   try {
     const { configured } = await request('/settings/riot-key');
+    hasKey.value = !!configured;
     return configured || await askRiotKey();
   } catch (err) {
     console.error('Lecture de la clé API impossible :', err);
+    hasKey.value = true;
     return true; // clé inconnue : l'actualisation dira ce qui ne va pas
   }
 }
@@ -58,4 +65,4 @@ async function editRiotKey() {
   if (await askRiotKey(info?.masked)) refreshAccounts(true);
 }
 
-export const useRiotKey = () => ({ checkRiotKey, editRiotKey });
+export const useRiotKey = () => ({ hasKey, checkRiotKey, editRiotKey });

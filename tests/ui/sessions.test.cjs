@@ -37,23 +37,25 @@ async function setup({ session = { success: true, opened: true }, open = { succe
       })
     })
   };
-  global.fetch = async (url) => reply200(replies[Object.keys(replies).find(path => String(url).endsWith(path))] ?? {});
+  const sent = [];
+  global.fetch = async (url, { method, body } = {}) => sent.push({ method, url: String(url), body }) && reply200(replies[Object.keys(replies).find(path => String(url).endsWith(path))] ?? {});
 
   const ui = await loadModules('composables/useSessions.js', 'composables/useAccounts.js', 'composables/useConfirm.js', 'composables/useToasts.js');
   const { dialog, answer } = ui.useConfirm();
   await ui.useAccounts().fetchAccounts();
   /** Attend la fenêtre suivante, note son texte et répond. */
-  const reply = async (action, before = () => {}) => {
+  const reply = async (action, before = () => {}, typed = {}) => {
     for (let i = 0; i < 400 && !dialog.value; i++) await tick();
     assert.ok(dialog.value, 'une fenêtre devait s\'ouvrir');
     const { title, message } = dialog.value;
     before();
+    Object.assign(dialog.value.values, typed);
     answer(action);
     await tick();
     return `${title}\n${message}`;
   };
   return {
-    calls, dialog, reply,
+    calls, sent, dialog, reply,
     sessions: ui.useSessions(),
     accounts: ui.useAccounts(),
     toasts: () => ui.useToasts().toasts.value.map(t => `${t.type}: ${t.message}`),
@@ -229,4 +231,15 @@ test('« Refaire toutes les sessions » : Riot tarde à s\'afficher, la fenêtre
   const ui = await redoAll({ loadSessionRiotOnly: () => ({ success: true, clientStarted: false }) });
   assert.match(await ui.reply('cancel'), /Riot met du temps à s'ouvrir/);
   await ui.done;
+});
+
+test('identifiants saisis pendant une connexion : gardés seulement si elle est confirmée', async () => {
+  for (const [action, count] of [['cancel', 0], ['confirm', 1]]) {
+    const ui = await setup();
+    const done = ui.sessions.redoSession(ui.account);
+    await ui.reply('confirm');
+    await ui.reply(action, ui.signIn, { username: 'saisi', password: 'essai' });
+    await done;
+    assert.equal(ui.sent.filter(r => r.method === 'PUT' && r.url.endsWith('/smurfs/1/credentials')).length, count, action);
+  }
 });

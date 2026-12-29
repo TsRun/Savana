@@ -44,7 +44,7 @@ const { dialog } = useConfirm();
 const { desktop, accounts, selected, selectedId, queue, search, loadError, fetchAccounts, loadNotes } = useAccounts();
 const { friends, fetchFriends } = useFriends();
 const { refreshing, activeFriends, refreshAccounts, refreshMissingAccounts, refreshFriends, refreshMissingFriends } = useRefresh();
-const { checkRiotKey } = useRiotKey();
+const { hasKey, checkRiotKey } = useRiotKey();
 const lol = useLolSettings({ accounts, selected });
 
 const view = ref('accounts');     // 'accounts' ou 'friends'
@@ -56,7 +56,6 @@ const isRefreshing = computed(() => (view.value === 'friends' ? activeFriends.va
 // === DÉMARRAGE ===
 
 let tourSeen = true;
-let hasKey = false; // sans clé API Riot, rien à actualiser
 let autoRefresh;
 
 async function start() {
@@ -75,15 +74,15 @@ async function start() {
   await Promise.all([fetchAccounts(), fetchFriends()]);
   starting.value = false;
 
-  hasKey = await checkRiotKey();
+  await checkRiotKey();
   if (!tourSeen) setTimeout(() => { touring.value = true; }, TOUR_DELAY_MS);
   clearInterval(autoRefresh);
   autoRefresh = setInterval(() => {
-    if (!hasKey || isRefreshing.value) return;
+    if (!hasKey.value || isRefreshing.value) return;
     if (view.value === 'friends') refreshFriends(undefined, { quiet: true, auto: true });
     else refreshAccounts();
   }, AUTO_REFRESH_MS);
-  if (hasKey) refreshAccounts();
+  if (hasKey.value) refreshAccounts();
 }
 
 const savePreferences = (preferences) => request('/preferences', { method: 'PUT', body: preferences })
@@ -115,8 +114,7 @@ async function changeQueue(next) {
 
 const refresh = async () => {
   if (isRefreshing.value) return;
-  hasKey = await checkRiotKey();
-  if (!hasKey) return;
+  if (!await checkRiotKey()) return;
   if (view.value === 'friends') refreshFriends();
   else refreshAccounts(true);
 };

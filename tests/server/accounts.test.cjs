@@ -72,3 +72,12 @@ for (const url of ['/smurfs', '/friends']) {
     assert.equal((await savana.post(url, { riotId })).status, 404);
   });
 }
+
+test('un ami déjà dans la liste n\'est pas ajouté deux fois, même sous un nouveau pseudo', async () => {
+  riotKnows({ 'Ami#EUW': 'p-ami', 'NouveauNom#EUW': 'p-ami' });
+  assert.equal((await savana.post('/friends', { riotId: 'Ami#EUW' })).status, 201);
+  const again = await savana.post('/friends', { riotId: 'NouveauNom#EUW' });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /déjà dans ta liste/);
+  assert.equal(db.getUserFriends(savana.user.id).length, 1);
+});
