@@ -4,15 +4,16 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { readRiotLogin, readRiotAccount } = require('../../electron/riotLogin.cjs');
+const { readRiotLogin, readRiotAccount, requestLeagueLaunch } = require('../../electron/riotLogin.cjs');
 const { parseTasklist } = require('../../electron/riotTokens.cjs');
 
 /** Faux client Riot : `routes` associe un chemin à [statut, corps]. */
-async function login(t, routes, { password = 'secret', read = readRiotLogin } = {}) {
+async function login(t, routes, { password = 'secret', read = readRiotLogin, received } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savana-riot-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  if (!routes) return readRiotLogin(dir);
+  if (!routes) return read(dir);
   const server = http.createServer((req, res) => {
+    received?.push({ method: req.method, url: req.url, length: req.headers['content-length'] });
     const expected = 'Basic ' + Buffer.from('riot:secret').toString('base64');
     const [status, body] = req.headers.authorization === expected ? routes[req.url] || [404, {}] : [401, {}];
     res.writeHead(status).end(JSON.stringify(body));
@@ -48,6 +49,32 @@ test('Riot fermé, en panne ou lockfile périmé : on ne sait pas, ce n\'est pas
   assert.equal((await login(t, null)).state, 'unknown');
   assert.equal((await login(t, { '/rso-auth/v1/authorization': [503, {}] })).state, 'unknown');
   assert.equal((await login(t, {}, { password: 'ancien' })).state, 'unknown');
+});
+
+const LAUNCH = '/product-launcher/v1/products/league_of_legends/patchlines/live';
+
+test('lancement de LoL : un POST authentifié, sans corps, comme le bouton « Jouer »', async (t) => {
+  const received = [];
+  assert.deepEqual(await login(t, { [LAUNCH]: [200, 'id'] }, { read: requestLeagueLaunch, received }), { accepted: true, status: 200 });
+  assert.deepEqual(received, [{ method: 'POST', url: LAUNCH, length: '0' }]);
+  assert.equal((await login(t, { [LAUNCH]: [204, null] }, { read: requestLeagueLaunch })).accepted, true);
+});
+
+test('lancement refusé, Riot fermé ou lockfile périmé : un refus, jamais une erreur', async (t) => {
+  const ask = (routes, options) => login(t, routes, { read: requestLeagueLaunch, ...options });
+  for (const status of [400, 404, 409, 500]) assert.deepEqual(await ask({ [LAUNCH]: [status, {}] }), { accepted: false, status });
+  assert.deepEqual(await ask({}, { password: 'ancien' }), { accepted: false, status: 401 });
+  assert.deepEqual(await ask(null), { accepted: false, status: null });
+});
+
+test('Riot ne répond pas à temps : un refus, sans mot de passe dans le résultat', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savana-riot-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const server = http.createServer(() => {}); // reçoit, ne répond jamais
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  fs.writeFileSync(path.join(dir, 'lockfile'), `Riot Client:123:${server.address().port}:secret:http`);
+  assert.deepEqual(await requestLeagueLaunch(dir, { timeoutMs: 50 }), { accepted: false, status: null });
 });
 
 test('liste des processus Windows', () => {

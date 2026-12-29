@@ -7,7 +7,7 @@ const { promisify } = require('util');
 const { killProcesses, listProcesses, getAllPossibleRiotPaths, startRiot } = require('./riotTokens.cjs');
 const { createRiotSession, SESSION_FILE } = require('./riotSession.cjs');
 const { createRiotLauncher } = require('./riotLaunch.cjs');
-const { readRiotLogin, readRiotAccount } = require('./riotLogin.cjs');
+const { readRiotLogin, readRiotAccount, requestLeagueLaunch } = require('./riotLogin.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
 const { createNotes } = require('./notes.cjs');
 const { resolveDbKey } = require('./dbKey.cjs');
@@ -263,6 +263,11 @@ const launcher = createRiotLauncher({
   listProcesses,
   killProcesses,
   startRiot,
+  requestLaunch: async () => {
+    const { accepted, status } = await requestLeagueLaunch(RIOT_PATH.config);
+    console.log(`[Launch] LoL demandé à Riot : ${accepted ? 'accepté' : 'refusé'} (${status ?? 'pas de réponse'})`);
+    return accepted;
+  },
   checkLogin: async () => (await checkRiotLogin()).state,
   report: sendLaunchStatus
 });

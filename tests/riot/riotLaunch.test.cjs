@@ -8,10 +8,12 @@ const MINUTE = 60 * SECOND;
 /**
  * Faux Windows : une horloge qui n'avance que par sleep(), des processus et un client Riot.
  * `riot` décrit ce que fait le client Riot une fois lancé (délais en ms depuis son démarrage).
+ * Comme le vrai, il ignore la demande de lancement de la ligne de commande (`autoLaunch` désactivé
+ * à distance par Riot) : seul l'appel à son API locale, une fois connecté, ouvre LoL.
  */
 function fakeWindows(riot = {}) {
-  const { listensAfter = 3000, session = 'valid', loginAfter = 5000, ignoresFirst = 0, updateMs = 0, stubborn = 0 } = riot;
-  const pc = { time: 0, processes: [], login: 'unknown', launches: [], injected: 0, messages: [], timers: [], killsNeeded: stubborn };
+  const { listensAfter = 3000, session = 'valid', loginAfter = 5000, autoLaunch = false, refuses = 0, updateMs = 0, stubborn = 0 } = riot;
+  const pc = { time: 0, processes: [], login: 'unknown', launches: [], requests: [], accepted: 0, focusStolen: 0, injected: 0, messages: [], timers: [], killsNeeded: stubborn };
   let pid = 100;
 
   pc.at = (delay, run) => pc.timers.push({ time: pc.time + delay, run });
@@ -45,13 +47,20 @@ function fakeWindows(riot = {}) {
     },
     async startRiot({ league }) {
       pc.launches.push(pc.time);
-      const ignored = pc.launches.length <= ignoresFirst;
-      if (!pc.has('RiotClientServices.exe')) {
+      if (pc.has('RiotClientServices.exe')) pc.focusStolen++;
+      else {
+        if (league && autoLaunch) pc.at(loginAfter + updateMs, () => pc.openLeagueWindow());
         pc.start('RiotClientServices.exe');
         pc.at(listensAfter, () => { pc.login = 'out'; });
         if (session === 'valid') pc.at(loginAfter, () => { pc.login = 'in'; });
       }
-      if (league && !ignored && session === 'valid') pc.at(loginAfter + updateMs, pc.openLeagueWindow);
+    },
+    async requestLaunch() {
+      pc.requests.push(pc.time);
+      if (!pc.has('RiotClientServices.exe') || pc.login !== 'in' || pc.requests.length <= refuses) return false;
+      pc.accepted++;
+      pc.at(updateMs + 2000, () => pc.openLeagueWindow());
+      return true;
     },
     checkLogin: async () => pc.login,
     report: (message) => pc.messages.push(message)
@@ -73,29 +82,75 @@ test('changement de compte : LoL est ouvert quand sa fenêtre est là, pas avant
 
 test('LoL qui se referme pendant son démarrage n\'est pas une réussite', async () => {
   const pc = fakeWindows();
-  let crashed = false;
   const { openLeagueWindow } = pc;
-  pc.openLeagueWindow = openLeagueWindow;
-  pc.at = ((at) => (delay, run) => at(delay, run === openLeagueWindow && !crashed ? () => {
-    crashed = true;
+  pc.openLeagueWindow = () => {
+    pc.openLeagueWindow = openLeagueWindow;
     pc.start('LeagueClient.exe');
-    at(2000, () => { pc.processes = pc.processes.filter(p => p.name !== 'LeagueClient.exe'); });
-  } : run))(pc.at);
+    pc.at(2000, () => { pc.processes = pc.processes.filter(p => p.name !== 'LeagueClient.exe'); });
+  };
   assert.deepEqual(await pc.connect(), { opened: true });
   assert.ok(pc.has('LeagueClientUx.exe'));
 });
 
-test('commande de lancement ignorée par Riot : elle est renvoyée', async () => {
-  const pc = fakeWindows({ ignoresFirst: 2 });
+test('Riot prêt : LoL demandé une seule fois dès la connexion, sans voler le focus', async () => {
+  const pc = fakeWindows();
   assert.deepEqual(await pc.connect(), { opened: true });
-  assert.ok(pc.launches.length >= 3);
+  assert.equal(pc.requests.length, 1);
+  assert.equal(pc.launches.length, 1);
+  assert.equal(pc.focusStolen, 0);
+  assert.ok(pc.time < 20 * SECOND, `${pc.time} ms`);
 });
 
-test('mise à jour de LoL de 6 minutes : Savana attend et ne renvoie pas la commande sans arrêt', async () => {
+test('Riot connecté mais pas encore prêt à lancer : la demande est refaite vite', async () => {
+  const pc = fakeWindows({ refuses: 3 });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.requests.length, 4);
+  assert.equal(pc.accepted, 1);
+  assert.equal(pc.focusStolen, 0);
+  assert.ok(pc.time < 30 * SECOND, `${pc.time} ms`);
+});
+
+test('mise à jour de LoL de 6 minutes : Savana attend, sans second lancement', async () => {
   const pc = fakeWindows({ updateMs: 6 * MINUTE });
   assert.deepEqual(await pc.connect(), { opened: true });
-  assert.ok(pc.launches.length <= 10, `${pc.launches.length} commandes`);
-  assert.ok(pc.messages.some(m => /mise à jour/.test(m || '')));
+  assert.equal(pc.requests.length, 1);
+  assert.equal(pc.launches.length, 1);
+  assert.ok(pc.messages.some(m => /mise à jour.*« Jouer »/.test(m || '')));
+});
+
+test('lancement toujours refusé : l\'attente finit vite, avec sa raison', async () => {
+  const pc = fakeWindows({ refuses: Infinity });
+  assert.deepEqual(await pc.connect(), { opened: false, reason: 'launch-refused' });
+  assert.ok(pc.time < 2 * MINUTE, `${pc.time} ms`);
+  assert.ok(pc.requests.length <= 31, `${pc.requests.length} demandes`);
+  assert.equal(pc.focusStolen, 0);
+});
+
+test('lancement automatique réactivé par Riot : la ligne de commande suffit', async () => {
+  const pc = fakeWindows({ autoLaunch: true, refuses: Infinity });
+  assert.deepEqual(await pc.connect(), { opened: true });
+});
+
+test('Riot fermé après avoir accepté : rouvert, et LoL redemandé', async () => {
+  const pc = fakeWindows({ updateMs: 30 * SECOND });
+  pc.at(20 * SECOND, () => { pc.processes = []; pc.timers = []; pc.login = 'unknown'; });
+  const { killProcesses } = pc.deps;
+  pc.launcher = createRiotLauncher({ ...pc.deps, killProcesses: async () => { const { timers } = pc; await killProcesses(); pc.timers = timers; } });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.launches.length, 2);
+  assert.equal(pc.accepted, 2);
+});
+
+test('arrêt pendant que Riot refuse : plus aucune demande', async () => {
+  const pc = fakeWindows({ refuses: Infinity });
+  const { requestLaunch } = pc.deps;
+  pc.launcher = createRiotLauncher({ ...pc.deps, requestLaunch: async () => {
+    const accepted = await requestLaunch();
+    if (pc.requests.length === 3) pc.launcher.cancel();
+    return accepted;
+  } });
+  assert.deepEqual(await pc.connect(), { opened: false, reason: 'cancelled' });
+  assert.equal(pc.requests.length, 3);
 });
 
 test('session refusée : reconnue en moins d\'une minute, sans relancer Riot en boucle', async () => {
@@ -103,6 +158,7 @@ test('session refusée : reconnue en moins d\'une minute, sans relancer Riot en 
   assert.deepEqual(await pc.connect(), { opened: false, reason: 'session-refused' });
   assert.ok(pc.time < MINUTE, `${pc.time} ms`);
   assert.equal(pc.launches.length, 1);
+  assert.equal(pc.requests.length, 0);
 });
 
 test('session lente à valider : pas prise pour un refus', async () => {
@@ -153,14 +209,17 @@ test('après une connexion manuelle : LoL s\'ouvre sans fermer Riot', async () =
   const riot = pc.processes[0].pid;
   assert.deepEqual(await pc.launcher.openLeague(), { opened: true });
   assert.equal(pc.processes[0].pid, riot);
+  assert.equal(pc.requests.length, 1);
+  assert.equal(pc.launches.length, 0, 'Riot tourne : la ligne de commande ne ferait que voler le focus');
 });
 
-test('LoL déjà ouvert : aucune commande envoyée', async () => {
+test('LoL déjà ouvert : rien n\'est demandé à Riot', async () => {
   const pc = fakeWindows();
   pc.start('LeagueClient.exe');
   pc.start('LeagueClientUx.exe');
   assert.deepEqual(await pc.launcher.openLeague(), { opened: true });
   assert.equal(pc.launches.length, 0);
+  assert.equal(pc.requests.length, 0);
 });
 
 test('un nouveau changement de compte, ou un arrêt, met fin au précédent', async () => {

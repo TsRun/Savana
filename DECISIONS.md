@@ -136,3 +136,9 @@
 - **Question** : quand Windows n'ouvrait pas la clé scellée, Savana en créait une autre. Les identifiants semblaient vides, et pouvaient être effacés pour de bon.
 - **Choix** : Savana ne démarre pas, explique pourquoi et propose de réessayer. Aucune clé n'est créée si une clé scellée existe. Si Windows a été réinstallé, le message dit quel fichier déplacer pour repartir avec les comptes, sans les identifiants.
 - **Un identifiant illisible** est signalé, gardé tel quel tant qu'il n'est pas saisi à nouveau, et bloque l'export, qui serait incomplet.
+
+## 2026-12-30 : LoL est demandé à Riot comme avec son bouton « Jouer »
+
+- **Question** : après un changement de compte, seul le client Riot s'ouvrait. Riot peut désactiver à distance le lancement automatique : il ignore alors la ligne de commande, et la renvoyer ne fait que ramener sa fenêtre devant.
+- **Choix** : une fois le compte connecté, Savana demande LoL à l'API locale de Riot. La ligne de commande ne sert plus qu'à ouvrir Riot. Une demande acceptée n'est jamais répétée, sauf si LoL ou Riot se ferme, pour ne pas lancer LoL deux fois pendant une mise à jour.
+- **Effets pour l'utilisateur** : si Riot refuse pendant une minute, Savana le dit et propose de cliquer sur « Jouer » dans Riot.

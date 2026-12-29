@@ -12,7 +12,10 @@ const REFUSED_AFTER_MS = 30 * SECOND; // Riot répond « personne » le temps de
 const LOGIN_TIMEOUT_MS = 5 * MINUTE;
 const OPEN_TIMEOUT_MS = 20 * MINUTE; // une mise à jour de LoL se télécharge avant l'ouverture
 const UPDATE_HINT_MS = 45 * SECOND;
-const RELAUNCH_MS = 15 * SECOND;     // puis deux fois plus à chaque renvoi, jusqu'à une minute
+const RESTART_MS = 15 * SECOND;       // avant de rouvrir Riot, s'il s'est fermé
+const RETRY_MS = 2 * SECOND;          // Riot refuse le lancement tant qu'il n'est pas prêt
+const LAUNCH_REFUSED_AFTER_MS = MINUTE;
+const RELAUNCH_MS = 15 * SECOND;      // LoL s'est refermé : puis deux fois plus à chaque fois, jusqu'à une minute
 const MAX_REOPENS = 2;
 
 const LEAGUE = 'leagueclient.exe';        // tourne en arrière-plan, même sans fenêtre
@@ -26,11 +29,12 @@ const MUST_CLOSE = new Set([...RIOT, LEAGUE, LEAGUE_WINDOW, 'leagueclientuxrende
  * @param {() => Promise<{name: string, pid: number}[]>} deps.listProcesses
  * @param {() => Promise<void>} deps.killProcesses demande la fermeture de Riot et de LoL
  * @param {(options: {league: boolean}) => Promise<void>} deps.startRiot lève une erreur si Riot ne se lance pas
+ * @param {() => Promise<boolean>} deps.requestLaunch demande LoL à Riot déjà connecté, true s'il accepte
  * @param {() => Promise<'in'|'out'|'unknown'>} deps.checkLogin 'unknown' : Riot ne répond pas (encore)
  * @param {(message: string|null) => void} deps.report étape en cours, null quand c'est fini
  */
 function createRiotLauncher({
-  listProcesses, killProcesses, startRiot, checkLogin, report,
+  listProcesses, killProcesses, startRiot, requestLaunch, checkLogin, report,
   now = Date.now, sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 }) {
   let current = 0; // la dernière opération demandée met fin aux précédentes
@@ -81,18 +85,16 @@ function createRiotLauncher({
 
   async function open(operation) {
     const startedAt = now();
-    let relaunchAt = startedAt;  // première commande tout de suite
+    let starts = 0;
+    let startAt = startedAt;     // premier démarrage tout de suite
+    let accepted = false;        // Riot a accepté le lancement, LoL peut mettre longtemps à apparaître
+    let requestAt = startedAt;
+    let refusedSince = null;
     let relaunchDelay = RELAUNCH_MS;
-    let reopens = 0;
+    let leagueSeen = false;
     let loggedIn = false;
     let outSince = null;
     let window = null;           // { pid, since }
-
-    const launch = async () => {
-      await startRiot({ league: true });
-      relaunchAt = now() + relaunchDelay;
-      relaunchDelay = Math.min(relaunchDelay * 2, MINUTE);
-    };
 
     while (!operation.stopped()) {
       const processes = await readProcesses();
@@ -107,28 +109,47 @@ function createRiotLauncher({
       }
 
       const elapsed = now() - startedAt;
-      if (processes && !running(LEAGUE, LEAGUE_WINDOW)) {
+      if (running(LEAGUE, LEAGUE_WINDOW)) {
+        leagueSeen = true;
+      } else if (processes) {
+        if (leagueSeen) {
+          // LoL s'est refermé : il faudra le redemander
+          leagueSeen = false;
+          accepted = false;
+          requestAt = now() + relaunchDelay;
+          relaunchDelay = Math.min(relaunchDelay * 2, MINUTE);
+        }
         const login = await checkLogin();
         if (operation.stopped()) break;
-        if (login === 'in' && !loggedIn) {
-          loggedIn = true;
-          // Une commande reçue avant la connexion est parfois perdue : la suivante part vite
-          relaunchDelay = RELAUNCH_MS;
-          if (elapsed > 0) relaunchAt = Math.min(relaunchAt, now() + 5 * SECOND);
-        }
+        if (login === 'in') loggedIn = true;
         outSince = login === 'out' ? outSince ?? now() : null;
         if (outSince !== null && now() - outSince >= REFUSED_AFTER_MS) return { opened: false, reason: 'session-refused' };
         if (!loggedIn && elapsed >= LOGIN_TIMEOUT_MS) return { opened: false, reason: 'riot-silent' };
 
-        // Personne de connecté : relancer ne ferait que gêner la validation
-        if (login !== 'out' && now() >= relaunchAt) {
-          if (elapsed > 0 && !running(...RIOT) && ++reopens > MAX_REOPENS) return { opened: false, reason: 'riot-closed' };
-          await launch();
+        if (!running(...RIOT)) {
+          accepted = false;
+          refusedSince = null;
+          if (now() >= startAt) {
+            if (starts > MAX_REOPENS) return { opened: false, reason: 'riot-closed' };
+            starts++;
+            // Riot n'ouvre LoL de lui-même que s'il autorise le lancement automatique. Quand il tourne déjà,
+            // cette commande ne fait que ramener sa fenêtre devant : ne jamais la renvoyer.
+            await startRiot({ league: true });
+            startAt = now() + RESTART_MS;
+          }
+        } else if (login === 'in' && !accepted && now() >= requestAt) {
+          accepted = await requestLaunch();
+          if (operation.stopped()) break;
+          refusedSince = accepted ? null : refusedSince ?? now();
+          if (!accepted && now() - refusedSince >= LAUNCH_REFUSED_AFTER_MS) return { opened: false, reason: 'launch-refused' };
+          requestAt = now() + RETRY_MS;
+        } else if (login === 'out') {
+          refusedSince = null;
         }
       }
       if (elapsed >= OPEN_TIMEOUT_MS) return { opened: false, reason: 'timeout' };
 
-      const hint = loggedIn && elapsed >= UPDATE_HINT_MS ? ', sans doute une mise à jour de LoL' : '';
+      const hint = loggedIn && elapsed >= UPDATE_HINT_MS ? ', sans doute une mise à jour de LoL. Sinon, clique sur « Jouer » dans Riot' : '';
       operation.report(`Ouverture de LoL... ${Math.floor(elapsed / SECOND)} s${hint}`);
       await sleep(POLL_MS);
     }
@@ -154,7 +175,7 @@ function createRiotLauncher({
     },
     /**
      * Ferme tout, écrit la session du compte puis ouvre LoL.
-     * @returns {Promise<{opened: boolean, reason?: 'session-refused'|'riot-silent'|'riot-closed'|'timeout'|'cancelled'}>}
+     * @returns {Promise<{opened: boolean, reason?: 'session-refused'|'riot-silent'|'riot-closed'|'launch-refused'|'timeout'|'cancelled'}>}
      */
     switchAccount: (injectSession) => run(async (operation) => {
       await close(operation);

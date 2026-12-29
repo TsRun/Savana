@@ -22,6 +22,7 @@ const NOT_OPENED = {
   'session-refused': 'Riot refuse la session',
   'riot-silent': 'Riot est ouvert, mais n\'indique pas si le compte est connecté. Réessaie.',
   'riot-closed': 'Riot se ferme tout seul. Réessaie.',
+  'launch-refused': 'Riot est connecté, mais refuse de lancer LoL. Clique sur « Jouer » dans Riot.',
   timeout: 'Riot n\'a pas ouvert LoL à temps. Regarde s\'il affiche une mise à jour ou un message.'
 };
 

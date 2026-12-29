@@ -95,6 +95,14 @@ test('succès annoncé seulement si LoL est ouvert', async () => {
   }
 });
 
+test('lancement refusé par Riot : le message dit quoi faire', async () => {
+  const ui = await setup({ session: { success: true, opened: false, reason: 'launch-refused' } });
+  const done = ui.sessions.connect(ui.account);
+  await ui.reply('confirm');
+  await done;
+  assert.match(ui.toasts()[0], /^error: .*« Jouer »/);
+});
+
 test('session encore refusée après la reconnexion : une erreur, pas une boucle', async () => {
   const refused = { success: true, opened: false, reason: 'session-refused' };
   const ui = await setup({ session: refused, open: refused });

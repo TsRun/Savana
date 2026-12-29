@@ -1,4 +1,4 @@
-// Compte connecté au client Riot, demandé à son API locale.
+// API locale du client Riot : compte connecté, et lancement de LoL.
 // Le lockfile contient un mot de passe : il ne sort jamais d'ici, ni dans une erreur, ni dans un log.
 
 const http = require('http');
@@ -6,12 +6,13 @@ const https = require('https');
 const { readLockfile } = require('./lolSettings/leagueClient.cjs');
 
 const REQUEST_TIMEOUT_MS = 3000;
+const LAUNCH_TIMEOUT_MS = 10000; // abandonner trop tôt ferait redemander un lancement déjà accepté
 
 /** { status, body } ; lève une erreur si Riot ne répond pas. */
-function get({ port, password, protocol }, route) {
+function send({ port, password, protocol }, route, { method = 'GET', timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
-    const req = (protocol === 'http' ? http : https).get({
-      host: '127.0.0.1', port, path: route, agent: false, rejectUnauthorized: false,
+    const req = (protocol === 'http' ? http : https).request({
+      method, host: '127.0.0.1', port, path: route, agent: false, rejectUnauthorized: false,
       headers: { Authorization: 'Basic ' + Buffer.from(`riot:${password}`).toString('base64') }
     }, (res) => {
       let text = '';
@@ -23,9 +24,10 @@ function get({ port, password, protocol }, route) {
         resolve({ status: res.statusCode, body });
       });
     });
-    const timer = setTimeout(() => req.destroy(new Error('délai dépassé')), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => req.destroy(new Error('délai dépassé')), timeoutMs);
     req.on('close', () => clearTimeout(timer));
     req.on('error', reject);
+    req.end();
   });
 }
 
@@ -39,8 +41,8 @@ async function readRiotLogin(configDir) {
   const lock = readLockfile(configDir);
   if (!lock) return answer('unknown');
   try {
-    let { status, body } = await get(lock, '/rso-auth/v1/authorization');
-    if (status === 404) ({ status, body } = await get(lock, '/entitlements/v1/token'));
+    let { status, body } = await send(lock, '/rso-auth/v1/authorization');
+    if (status === 404) ({ status, body } = await send(lock, '/entitlements/v1/token'));
     if (status === 200 && (body?.subject || body?.accessToken || body?.token)) return answer('in', body.subject || null);
     // Mot de passe refusé (lockfile d'un client déjà fermé) ou client en panne : ça ne dit rien du compte
     if (status === 401 || status === 403 || status >= 500) return answer('unknown');
@@ -70,11 +72,26 @@ async function readRiotAccount(configDir) {
   const lock = login.loggedIn && readLockfile(configDir);
   if (lock) {
     for (const [route, read] of NAME_SOURCES) {
-      const [name, tag] = await get(lock, route).then(({ status, body }) => (status === 200 ? read(body) : []), () => []);
+      const [name, tag] = await send(lock, route).then(({ status, body }) => (status === 200 ? read(body) : []), () => []);
       if (name && tag) return { ...login, riotId: `${name}#${tag}` };
     }
   }
   return { ...login, riotId: null };
 }
 
-module.exports = { readRiotLogin, readRiotAccount };
+/**
+ * Demande à Riot d'ouvrir LoL, comme son bouton « Jouer ». Ne lève jamais d'erreur.
+ * @returns {Promise<{accepted: boolean, status: number|null}>} status null : Riot est fermé ou ne répond pas
+ */
+async function requestLeagueLaunch(configDir, { timeoutMs = LAUNCH_TIMEOUT_MS } = {}) {
+  const lock = readLockfile(configDir);
+  if (!lock) return { accepted: false, status: null };
+  try {
+    const { status } = await send(lock, '/product-launcher/v1/products/league_of_legends/patchlines/live', { method: 'POST', timeoutMs });
+    return { accepted: status >= 200 && status < 300, status };
+  } catch {
+    return { accepted: false, status: null };
+  }
+}
+
+module.exports = { readRiotLogin, readRiotAccount, requestLeagueLaunch };

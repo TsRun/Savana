@@ -66,9 +66,10 @@ Three processes work together:
 
 ### Account switch
 
-`electron/riotLaunch.cjs` decides, without touching Windows itself (`main.cjs` gives it `riotTokens.cjs` for processes and `riotLogin.cjs` for the login state): close Riot and check it is closed, inject the session, launch, then ask Riot again until LoL is really open.
+`electron/riotLaunch.cjs` decides, without touching Windows itself (`main.cjs` gives it `riotTokens.cjs` for processes and `riotLogin.cjs` for the login state): close Riot and check it is closed, inject the session, start Riot, ask it for LoL once logged in, then wait until LoL is really open.
 
 - `electron/riotSession.cjs` handles Riot's active session file (write, erase, put back) and opens Riot without LoL. Each operation throws when it did not work, and the interface says so.
+- Riot ignores `--launch-product` when it disables auto-launch remotely, and a second command line only steals the focus: it is sent only while Riot is not running. LoL is requested with `POST /product-launcher/v1/products/league_of_legends/patchlines/live` (`requestLeagueLaunch` in `riotLogin.cjs`), retried while refused (`launch-refused` after a minute), never repeated once accepted unless LoL or Riot closed.
 - LoL is open when its window process (`LeagueClientUx.exe`) stays up, never on `LeagueClient.exe` alone.
 - `load-session` and `open-league` return `{ success, opened, reason }`. Success is only announced on `opened`; `session-refused` leads to a manual login, then `open-league`.
 - Every account switch opens LoL. Only "Refaire toutes les sessions" (`load-session-riot-only`) stops at Riot.
