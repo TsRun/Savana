@@ -29,7 +29,8 @@ npm run release          # Build the Windows installer and publish it to GitHub 
 node server/scripts/cleanup_ranks.js   # Wipe all local rank data
 ```
 
-- **Test, lint, typecheck**: none configured.
+- **Test**: `npm test` (`node --test`, only covers `electron/lolSettings` against a fake LoL client).
+- **Lint, typecheck**: none configured.
 - **Migrate**: no command. Migrations run in `initDb()` when the backend starts. The `init-db`, `check-db` and `migrate-db` npm scripts point to files that no longer exist.
 - **Push to `master`**: no CI workflow, but it redeploys the landing page (Vercel) and GitHub Pages (served from `docs/`, so everything in that folder is public).
 
@@ -52,9 +53,18 @@ Three processes work together:
 - Riot Client sessions are YAML files saved to `{userData}/sessions/{session_key}/RiotGamesPrivateSettings.yaml.enc`, encrypted with Electron `safeStorage` (DPAPI). `session_key` is a random per-account key in the DB (never the pseudo, never the id: dev and prod share the sessions folder but not the DB). Legacy pseudo-named folders are migrated by `migrate-sessions` (packaged app only)
 - `GET /api/smurfs` never returns passwords (`HasPassword` flag only); credentials are fetched per account via `GET /api/smurfs/:id/credentials`
 
+### LoL settings sync
+
+`electron/lolSettings/` copies the in-game settings of a "model account" to every other Savana account that connects, through the LoL client's local API (LCU, lockfile in the League install folder, not the Riot Client one).
+
+- `engine.cjs`: polling state machine, no Electron dependency. `settings.cjs`: which settings are copied. `leagueClient.cjs`: install detection and HTTP. `store.cjs`: files. `index.cjs`: IPC wiring (`lol-settings:*`), the only part tied to Electron.
+- Data lives in `{userData}/lol-settings/`: `state.json`, `profile.json`, `backups/{client puuid}/original.json` (written once, never overwritten) plus the 10 latest dated backups.
+- Invariants: no write without a model account, a saved backup, `ready === true` and phase `None`/`Lobby`. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
+- The account list comes from the Vue app (`src/composables/useLolSettings.js`), so accounts are only known once the user is logged in.
+
 ### IPC bridge
 
-`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), resetRiotClient, getApiConfig, and a `launch-status` event listener for loading overlays.
+`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), resetRiotClient, getApiConfig, `lolSettings` (model account, exclusion, restore), and a `launch-status` event listener for loading overlays.
 
 ## Database
 

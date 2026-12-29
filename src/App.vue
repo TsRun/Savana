@@ -47,6 +47,10 @@
           </a>
         </nav>
         <div class="sidebar-footer">
+          <div v-if="lolSidebarStatus" class="lol-sync" :class="lolSidebarStatus.tone" :title="lolSidebarStatus.hint">
+            <span class="lol-sync-label">Réglages LoL</span>
+            <span class="lol-sync-text">{{ lolSidebarStatus.text }}</span>
+          </div>
           <div class="data-actions">
             <button @click="exportData" class="data-btn" title="Exporter tous les comptes, amis et préférences dans un fichier JSON">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -141,6 +145,8 @@
               @load-session="handleLoadSession"
               @update-credentials="handleUpdateCredentials"
               @disconnect-session="handleDisconnectSession"
+              :lolSettings="lolCardSettings(smurf)"
+              @lol-settings="onLolSettingsAction"
               @flip="(id) => flippedCardId = id"
               @flip-back="flippedCardId = null"
             />
@@ -430,6 +436,7 @@ const isElectron = computed(() => {
   return api.platform !== 'linux';
 });
 import { useApi } from './composables/useApi';
+import { useLolSettings } from './composables/useLolSettings';
 
 const { apiUrl, initApi } = useApi();
 
@@ -567,6 +574,13 @@ const showToast = (message, type = 'info') => {
   toasts.value.push({ id, message, type });
   setTimeout(() => { toasts.value = toasts.value.filter(t => t.id !== id); }, 3000);
 };
+
+const {
+  sidebarStatus: lolSidebarStatus,
+  cardSettings: lolCardSettings,
+  onAction: onLolSettingsAction,
+  forget: forgetLolSettings
+} = useLolSettings({ smurfs, showConfirm, showToast });
 
 const checkAuth = async () => {
   try {
@@ -1216,6 +1230,7 @@ const deleteSmurf = async (smurfId) => {
     if (res.ok) {
       // La session Riot sauvegardée (jetons de connexion) part avec le compte
       if (key && window.electronAPI?.isElectron) await window.electronAPI.deleteSession(key);
+      await forgetLolSettings(key);
       await fetchSmurfs();
       showToast('Compte supprimé', 'success');
     }
@@ -1385,6 +1400,12 @@ onUnmounted(() => {
 .nav-item.active { background: var(--bg-tertiary); color: var(--text-primary); box-shadow: inset 2px 0 0 var(--accent-primary); }
 .nav-icon { width: 17px; height: 17px; stroke-width: 1.6; }
 .sidebar-footer { padding: 16px; border-top: 1px solid var(--border-subtle); }
+.lol-sync { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; cursor: default; }
+.lol-sync-label { font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); }
+.lol-sync-text { font-size: 12px; line-height: 1.4; color: var(--text-secondary); }
+.lol-sync-text::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: var(--radius-full); background: var(--text-muted); vertical-align: 1px; }
+.lol-sync.success .lol-sync-text::before { background: var(--success); }
+.lol-sync.warning .lol-sync-text::before { background: var(--warning); }
 .data-actions { display: flex; gap: 8px; }
 .data-btn { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 36px; background: transparent; border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-secondary); font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer; transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast); }
 .data-btn:hover { color: var(--text-primary); background: var(--bg-tertiary); border-color: var(--border-strong); }

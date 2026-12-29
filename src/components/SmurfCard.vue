@@ -8,6 +8,7 @@
           <div class="account-name">{{ getPseudoName }}</div>
           <div class="account-tag-row">
             <div class="account-tag">{{ getTag }}</div>
+            <span v-if="lolBadge" class="lol-badge" :class="lolBadge.tone" :title="lolBadge.title">{{ lolBadge.text }}</span>
             <button v-if="smurf.Pseudo" class="riot-id-copy" @click.stop="$emit('copy', smurf.Pseudo, 'Riot ID')" :title="`Copy: ${smurf.Pseudo}`">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
@@ -204,7 +205,22 @@
 
         <div class="field-group">
           <label>Notes</label>
-          <textarea v-model="editForm.notes" placeholder="Add notes..." class="field-textarea" rows="2"></textarea>
+          <textarea v-model="editForm.notes" placeholder="Add notes..." class="field-textarea" :rows="lolSettings ? 1 : 2"></textarea>
+        </div>
+
+        <div v-if="lolSettings" class="field-group">
+          <div class="lol-heading">
+            <label>Réglages LoL</label>
+            <span class="lol-status" :title="lolStatusText">{{ lolStatusText }}</span>
+          </div>
+          <div class="lol-actions">
+            <button v-if="lolSettings.isModel" class="btn btn-secondary" @click="$emit('lol-settings', 'unset-model', smurf)">Retirer le modèle</button>
+            <template v-else>
+              <button class="btn btn-secondary" @click="$emit('lol-settings', 'set-model', smurf)" title="Appliquer ses réglages LoL aux autres comptes">{{ lolSettings.hasModel ? 'Modèle' : 'Prendre comme modèle' }}</button>
+              <button v-if="lolSettings.hasModel" class="btn btn-secondary" @click="$emit('lol-settings', lolSettings.excluded ? 'include' : 'exclude', smurf)">{{ lolSettings.excluded ? 'Inclure' : 'Exclure' }}</button>
+              <button v-if="lolSettings.hasOriginal && !lolSettings.restorePending" class="btn btn-secondary" title="Rendre les réglages d'avant la première synchronisation" @click="$emit('lol-settings', 'restore', smurf)">Restaurer</button>
+            </template>
+          </div>
         </div>
       </div>
 
@@ -238,6 +254,11 @@ const props = defineProps({
     type: [String, Number],
     default: null
   },
+  // État « Réglages LoL » du compte (useLolSettings.cardSettings), null hors Electron
+  lolSettings: {
+    type: Object,
+    default: null
+  },
   // (id) => Promise<{ username, password }> : identifiants chargés à la demande
   loadCredentials: {
     type: Function,
@@ -245,7 +266,35 @@ const props = defineProps({
   }
 });
 
-const emit = defineEmits(['copy', 'copy-password', 'delete', 'save-session', 'load-session', 'update-credentials', 'disconnect-session', 'flip', 'flip-back']);
+const emit = defineEmits(['copy', 'copy-password', 'delete', 'save-session', 'load-session', 'update-credentials', 'disconnect-session', 'flip', 'flip-back', 'lol-settings']);
+
+const lolBadge = computed(() => {
+  const s = props.lolSettings;
+  if (!s) return null;
+  if (s.isModel) return { text: 'Modèle LoL', tone: 'accent', title: 'Ses réglages LoL sont appliqués aux autres comptes' };
+  if (s.restorePending) return { text: 'À restaurer', tone: 'neutral', title: "Réglages d'origine rendus à la prochaine connexion à LoL" };
+  if (!s.hasModel) return null;
+  if (s.excluded) return { text: 'Exclu', tone: 'neutral', title: 'Ses réglages LoL ne sont jamais modifiés' };
+  if (s.last?.result === 'failed' || s.last?.result === 'backup-failed') {
+    return { text: 'Réglages LoL', tone: 'warning', title: 'Dernière application en échec' };
+  }
+  return null;
+});
+
+const lolStatusText = computed(() => {
+  const s = props.lolSettings;
+  if (s.isModel) return s.profileReady ? 'Modèle des autres comptes' : 'Modèle, à connecter à LoL';
+  if (s.restorePending) return 'Rendus à la prochaine connexion';
+  if (s.excluded) return s.last?.result === 'restored' ? "Exclu, d'origine" : 'Exclu, jamais modifié';
+  if (!s.hasModel) return 'Aucun compte modèle';
+  const date = s.last && new Date(s.last.at).toLocaleDateString('fr-FR');
+  if (s.last?.result === 'synced') {
+    return s.last.refused.length ? `Appliqués le ${date}, ${s.last.refused.length} refusé(s)` : `Appliqués le ${date}`;
+  }
+  if (s.last?.result === 'backup-failed') return `Sauvegarde impossible le ${date}`;
+  if (s.last?.result === 'failed') return `Échec le ${date}`;
+  return 'À la prochaine connexion';
+});
 
 const isHovered = ref(false);
 const showPassword = ref(false);
@@ -892,6 +941,29 @@ const rankIconStyle = computed(() => {
   50% { opacity: 0.7; }
 }
 
+.lol-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.lol-badge.accent { color: var(--accent-primary); border-color: var(--border-active); background: var(--accent-soft); }
+.lol-badge.warning { color: var(--warning); border-color: var(--warning-glow); }
+
+.lol-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.lol-heading label { flex-shrink: 0; }
+.lol-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-secondary); }
+.lol-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.lol-actions .btn { height: 28px; padding: 0 10px; font-size: 11px; white-space: nowrap; }
+
 .sync-status {
   position: absolute;
   top: 10px;
@@ -952,8 +1024,10 @@ const rankIconStyle = computed(() => {
 .back-fields {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 9px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   background: rgba(0, 0, 0, 0.18);
   border-radius: var(--radius-md);
   padding: 12px;

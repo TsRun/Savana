@@ -60,3 +60,17 @@
 - **Question** : où ranger les règles et les décisions du dépôt pour que tous les outils d'IA les lisent, pas seulement Claude Code ?
 - **Choix** : `AGENTS.md` devient la source unique (règles et commandes), `CLAUDE.md` ne fait que l'importer, et le journal des décisions passe de `docs/` à la racine (`DECISIONS.md`).
 - **Pourquoi** : une seule copie à tenir à jour, visible dès la racine. `docs/` étant publié par GitHub Pages, les décisions n'y figurent plus.
+
+## 2026-12-29 : réglages LoL d'un compte modèle appliqués automatiquement
+
+- **Question** : Riot stocke raccourcis, interface, caméra et son par compte. À chaque changement de compte, il fallait donc tout refaire.
+- **Options envisagées** : mettre `PersistedSettings.json` en lecture seule (écarté : plus aucun réglage ne s'enregistre) ; copier les réglages par l'API locale du client LoL, comme lol-config-sync.
+- **Choix** : l'utilisateur désigne un compte modèle. Savana relit ses réglages quand il est connecté, puis les applique une fois à chaque connexion d'un autre compte présent dans Savana, client prêt et hors partie (phase `None` ou `Lobby`), après sauvegarde. Sans modèle, rien n'est écrit.
+- **Inclus et exclus** : raccourcis, interface, caméra, souris et son en jeu. Les runes, sets d'objets, graphismes, résolution, micro et autres réglages propres à la machine ne sont jamais copiés. Un raccourci propre à un champion et absent du modèle est vidé, pour reprendre le raccourci général.
+- **Protections** :
+  - Sauvegarde impossible : aucune écriture. La sauvegarde d'origine, prise avant la première synchro, n'est jamais écrasée.
+  - Le client peut servir un instant les réglages du compte précédent : Savana attend 5 s après la connexion, et n'enregistre le modèle qu'après deux lectures identiques à 3 s d'écart au moins.
+  - Changement de compte ou de choix en cours de route : l'opération s'arrête. Après 3 échecs, plus d'essai avant la prochaine connexion.
+  - `PersistedSettings.json` déjà en lecture seule : signalé, et écritures en pause.
+- **Identification** : le PUUID de la base dépend de la clé d'API Riot, et rien ne garantit qu'il soit le même que celui du client. Savana compare donc le PUUID, puis le Riot ID, et retient ensuite le PUUID du client pour survivre aux renommages. Un compte absent de Savana n'est jamais modifié, faute d'écran pour l'exclure ou le restaurer.
+- **Effets pour l'utilisateur** : il retrouve ses réglages sur chaque compte sans rien faire. Il peut exclure un compte, ou restaurer ses réglages d'origine, ce qui l'exclut aussitôt. Si le compte n'est pas connecté, la restauration attend sa prochaine connexion. Un réglage changé sur un compte qui n'est pas le modèle est remplacé à la connexion suivante.
