@@ -19,6 +19,15 @@ const currentDirname = path.dirname(currentFilename);
 
 const app = express();
 
+// Un site web peut faire pointer son nom de domaine vers 127.0.0.1 (DNS rebinding) : ses requêtes
+// passent alors pour locales, sans en-tête Origin, et tout le monde est connecté d'office.
+// Seul le nom d'hôte demandé les trahit : à garder avant tout le reste.
+const LOCAL_HOST_REGEX = /^(localhost|127\.0\.0\.1)(:\d+)?$/i;
+app.use((req, res, next) => {
+  if (LOCAL_HOST_REGEX.test(req.headers.host || '')) return next();
+  res.status(403).json({ error: 'Adresse refusée' });
+});
+
 // Middleware (limite relevée pour l'import de fichiers d'export volumineux)
 app.use(express.json({ limit: '20mb' }));
 
