@@ -6,6 +6,7 @@ const { exec } = require('child_process');
 const { promisify } = require('util');
 const { killRiotClient, getAllPossibleRiotPaths, launchLeague, launchRiotClientOnly, getRiotClientExecutable } = require('./riotTokens.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
+const { createNotes } = require('./notes.cjs');
 const { autoUpdater } = require('electron-updater');
 
 const execAsync = promisify(exec);
@@ -911,6 +912,9 @@ app.whenReady().then(() => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
     }
   });
+  const notes = createNotes(path.join(app.getPath('userData'), 'notes.json'));
+  ipcMain.handle('notes:get-all', () => notes.getAll());
+  ipcMain.handle('notes:set', (event, key, text) => notes.set(key, text));
   createWindow();
   lolSettings.start();
 
