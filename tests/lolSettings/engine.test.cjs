@@ -22,7 +22,7 @@ const ACCOUNTS = [
 
 let lol, dir, logs, notices;
 
-const newEngine = (timings) => {
+const newEngine = (timings, accounts = ACCOUNTS) => {
   const engine = new SettingsSync({
     store: createStore(dir),
     locate: () => lol.installDir,
@@ -30,7 +30,7 @@ const newEngine = (timings) => {
     log: m => logs.push(m)
   });
   engine.on('notice', n => notices.push(n));
-  engine.setAccounts(ACCOUNTS);
+  engine.setAccounts(accounts);
   return engine;
 };
 
@@ -398,6 +398,142 @@ test('supprimer le compte modèle de Savana arrête tout, les sauvegardes resten
   assert.equal(engine.getState().modelKey, null);
   assert.equal(lol.writes.length, 0);
   assert.ok(fs.existsSync(originalPath()));
+});
+
+// Le dossier lol-settings est partagé entre version de dev, version installée et
+// utilisateurs Savana, dont les bases (donc les clés de compte) diffèrent.
+const OTHER_BASE = [
+  { key: 'p-model', puuid: MODEL, riotId: 'Modele#EUW' },
+  { key: 'p-alt', puuid: ALT, riotId: 'Secondaire#EUW' }
+];
+
+test('modèle choisi dans une autre base : rien n\'est lu ni écrit, le choix de l\'autre base reste', async () => {
+  await engineWithProfile();
+  lol.settings(MODEL).game.General.GameMouseSpeed = 77;
+
+  const other = newEngine({}, OTHER_BASE);
+  let requests = 0;
+  lol.onRequest = () => { requests++; };
+  for (const puuid of [ALT, MODEL]) {
+    await login(other, puuid);
+    await other.tick();
+    await other.tick();
+  }
+  assert.equal(requests, 0);
+  assert.equal(lol.writes.length, 0);
+  assert.equal(lol.settings(MODEL).game.General.GameMouseSpeed, 77);
+  const { modelKey, profileSavedAt, status, accounts } = other.getState();
+  assert.deepEqual({ modelKey, profileSavedAt, status, accounts },
+    { modelKey: null, profileSavedAt: null, status: 'idle', accounts: {} });
+
+  const first = newEngine();
+  assert.equal(first.getState().modelKey, 'k-model');
+  assert.ok(first.getState().profileSavedAt);
+});
+
+test('chaque base garde son modèle et son profil', async () => {
+  await engineWithProfile();
+  const other = newEngine({}, OTHER_BASE);
+  other.setModel('p-alt');
+  await other.tick();
+  await other.tick();
+  assert.ok(other.getState().profileSavedAt);
+  other.setModel(null);
+
+  const first = newEngine();
+  assert.equal(first.getState().modelKey, 'k-model');
+  assert.equal(first.profile.settings.game.General.GameMouseSpeed, 55);
+  assert.equal(newEngine({}, OTHER_BASE).getState().modelKey, null);
+});
+
+test('deux Savana ouverts en même temps : aucun n\'efface les choix de l\'autre', async () => {
+  const first = newEngine();
+  const other = newEngine({}, OTHER_BASE);
+  first.setModel('k-model');
+  other.setModel('p-model');
+  other.setExcluded('p-alt', true);
+  first.setExcluded('k-alt', true);
+  assert.equal(newEngine().getState().modelKey, 'k-model');
+  const again = newEngine({}, OTHER_BASE).getState();
+  assert.equal(again.modelKey, 'p-model');
+  assert.equal(again.accounts['p-alt'].excluded, true);
+});
+
+test('exclu ou restauré dans une base : pas réécrit par une autre sans modèle', async () => {
+  const engine = await engineWithProfile();
+  const before = structuredClone(lol.settings(ALT));
+  await engine.tick();
+  engine.requestRestore('k-alt');
+
+  // Restauration encore en attente : elle appartient à la première base
+  lol.writes.length = 0;
+  const other = newEngine({}, OTHER_BASE);
+  await login(other, ALT);
+  await other.tick();
+  assert.equal(lol.writes.length, 0);
+  assert.equal(other.getState().status, 'idle');
+
+  await login(engine, ALT);
+  await engine.tick();
+  assert.deepEqual(lol.settings(ALT), before);
+  await login(other, ALT);
+  await other.tick();
+  assert.deepEqual(lol.settings(ALT), before);
+});
+
+test('restauration sans modèle : faite pour un compte de la liste, seul touché', async () => {
+  const engine = await engineWithProfile();
+  const before = structuredClone(lol.settings(ALT));
+  await engine.tick();
+  engine.setModel(null);
+  engine.requestRestore('k-alt');
+  lol.writes.length = 0;
+  await login(engine, MODEL);
+  await engine.tick();
+  assert.equal(lol.writes.length, 0);
+  assert.equal(engine.getState().status, 'idle');
+  await login(engine, ALT);
+  await engine.tick();
+  assert.deepEqual(lol.settings(ALT), before);
+});
+
+test('choix refusés pour un compte hors de la liste', async () => {
+  const engine = await engineWithProfile();
+  await engine.tick();
+  engine.setAccounts(OTHER_BASE);
+  assert.throws(() => engine.requestRestore('k-alt'), /absent/);
+  assert.throws(() => engine.setExcluded('k-alt', true), /absent/);
+  assert.throws(() => engine.setModel('k-model'), /absent/);
+});
+
+for (const step of ['GET /lol-game-settings/v1/input-settings', PATCH_GAME]) {
+  test(`modèle retiré de la liste pendant ${step} : la suite est annulée`, async () => {
+    const engine = await engineWithProfile();
+    lol.onRequest = (route) => { if (route === step) engine.setAccounts([ACCOUNTS[1]]); };
+    await engine.tick();
+    lol.onRequest = null;
+    await engine.tick();
+    assert.deepEqual(lol.writes.map(w => w.route), step === PATCH_GAME ? [PATCH_GAME] : []);
+    assert.equal(engine.getState().status, 'idle');
+
+    // De retour dans la liste : la synchro reprend
+    engine.setAccounts(ACCOUNTS);
+    await engine.tick();
+    assert.equal(engine.getState().status, 'synced');
+    assert.equal(lol.settings(ALT).input.GameEvents.evtCastSpell1, '[a]');
+  });
+}
+
+test('modèle retiré de la liste pendant sa lecture : profil inchangé', async () => {
+  const engine = await engineWithProfile();
+  await login(engine, MODEL);
+  lol.settings().game.General.GameMouseSpeed = 77;
+  await engine.tick();
+  lol.onRequest = (route) => { if (route.startsWith('GET /lol-game-settings/v1/game')) engine.setAccounts([ACCOUNTS[1]]); };
+  await engine.tick();
+  lol.onRequest = null;
+  engine.setAccounts(ACCOUNTS);
+  assert.equal(engine.profile.settings.game.General.GameMouseSpeed, 55);
 });
 
 test('PersistedSettings.json en lecture seule : signalé, reprise une fois corrigé', async () => {

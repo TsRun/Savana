@@ -58,8 +58,9 @@ Three processes work together:
 `electron/lolSettings/` copies the in-game settings of a "model account" to every other Savana account that connects, through the LoL client's local API (LCU, lockfile in the League install folder, not the Riot Client one).
 
 - `engine.cjs`: polling state machine, no Electron dependency. `settings.cjs`: which settings are copied. `leagueClient.cjs`: install detection and HTTP. `store.cjs`: files. `index.cjs`: IPC wiring (`lol-settings:*`), the only part tied to Electron.
-- Data lives in `{userData}/lol-settings/`: `state.json`, `profile.json`, `backups/{client puuid}/original.json` (written once, never overwritten) plus the 10 latest dated backups.
-- Invariants: no write without a model account, a saved backup, `ready === true` and phase `None`/`Lobby`. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
+- Data lives in `{userData}/lol-settings/`: `state.json`, `profiles/{account key}.json`, `backups/{client puuid}/original.json` (written once, never overwritten) plus the 10 latest dated backups.
+- That folder is shared by the dev and installed apps and by every local Savana user, whose account keys differ. `state.json` therefore mixes several databases: only keys in the current account list count, and other keys must never be erased. Every save re-reads the file first, since two apps can run at once.
+- Invariants: no write without a model account from the current account list (except a requested restore), a saved backup, `ready === true` and phase `None`/`Lobby`. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
 - The account list comes from the Vue app (`src/composables/useLolSettings.js`), so accounts are only known once the user is logged in.
 
 ### IPC bridge

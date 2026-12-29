@@ -44,8 +44,16 @@ class SettingsSync extends EventEmitter {
     this.locate = locate;
     this.timings = { ...DEFAULT_TIMINGS, ...timings };
     this.log = log;
-    this.state = store.loadState();
-    this.profile = store.loadProfile();
+    // Partagé avec les autres bases Savana du poste (dev, version installée, autre
+    // utilisateur) : seules les clés présentes dans this.accounts comptent ici
+    this.state = { modelKeys: [], accounts: {} };
+    try {
+      this.state = store.loadState();
+    } catch (err) {
+      log(`Choix illisibles : ${err.message}`);
+    }
+    this.modelKey = null;   // modèle choisi parmi this.accounts
+    this.profile = null;    // ses réglages
     this.accounts = [];     // comptes Savana : { key, puuid, riotId }
     this.session = null;    // compte connecté dans LoL
     this.status = 'idle';
@@ -60,28 +68,38 @@ class SettingsSync extends EventEmitter {
   setAccounts(accounts) {
     this.accounts = accounts.filter(a => a?.key).map(({ key, puuid, riotId }) => ({ key, puuid, riotId }));
     // Compte retiré de Savana ou déconnexion de Savana pendant une écriture
-    if (this.session?.key && !this.accounts.some(a => a.key === this.session.key)) this.#invalidate();
+    if (this.session?.key && !this.#isListed(this.session.key)) this.#invalidate();
+    if (this.#refreshModel()) this.#restart();
     this.#publish();
     this.#wake();
   }
 
   setModel(key) {
     const next = key || null;
-    if (next === this.state.modelKey) return;
+    if (next) this.#assertListed(next);
+    const previous = this.modelKey;
+    if (next === previous) return;
     this.#update(state => {
-      state.modelKey = next;
-      if (next) Object.assign(this.#entry(state, next), { excluded: false, restorePending: false });
+      // Le modèle d'une autre base reste en place
+      state.modelKeys = state.modelKeys.filter(k => !this.#isListed(k));
+      if (next) {
+        state.modelKeys.push(next);
+        Object.assign(this.#entry(state, next), { excluded: false, restorePending: false });
+      }
     });
+    if (previous) this.store.deleteProfile(previous);
   }
 
   setExcluded(key, excluded) {
-    if (key === this.state.modelKey) throw new Error('Le compte modèle ne peut pas être exclu');
+    this.#assertListed(key);
+    if (key === this.modelKey) throw new Error('Le compte modèle ne peut pas être exclu');
     this.#update(state => Object.assign(this.#entry(state, key), { excluded: !!excluded, restorePending: false }));
   }
 
   /** Exclut le compte et lui rendra ses réglages d'origine dès qu'il est connecté et prêt. */
   requestRestore(key) {
-    if (key === this.state.modelKey) throw new Error('Le compte modèle ne peut pas être restauré');
+    this.#assertListed(key);
+    if (key === this.modelKey) throw new Error('Le compte modèle ne peut pas être restauré');
     if (!this.store.hasOriginal(this.state.accounts[key]?.puuid)) {
       throw new Error("Aucune sauvegarde d'origine pour ce compte");
     }
@@ -91,13 +109,16 @@ class SettingsSync extends EventEmitter {
   forgetAccount(key) {
     this.#update(state => {
       delete state.accounts[key];
-      if (state.modelKey === key) state.modelKey = null;
+      state.modelKeys = state.modelKeys.filter(k => k !== key);
     });
+    this.store.deleteProfile(key);
   }
 
   getState() {
     const accounts = {};
-    for (const [key, entry] of Object.entries(this.state.accounts)) {
+    for (const { key } of this.accounts) {
+      const entry = this.state.accounts[key];
+      if (!entry) continue;
       accounts[key] = {
         excluded: !!entry.excluded,
         restorePending: !!entry.restorePending,
@@ -106,8 +127,8 @@ class SettingsSync extends EventEmitter {
       };
     }
     return {
-      modelKey: this.state.modelKey,
-      profileSavedAt: this.#activeProfile()?.savedAt || null,
+      modelKey: this.modelKey,
+      profileSavedAt: this.profile?.savedAt || null,
       status: this.status,
       connected: this.session ? { key: this.session.key, riotId: this.session.riotId } : null,
       readOnlyFile: this.readOnlyFile,
@@ -155,8 +176,8 @@ class SettingsSync extends EventEmitter {
   }
 
   async #step() {
-    const pendingRestore = Object.values(this.state.accounts).some(a => a.restorePending);
-    if (!this.state.modelKey && !pendingRestore) return this.#disconnect('idle');
+    const pendingRestore = this.accounts.some(a => this.state.accounts[a.key]?.restorePending);
+    if (!this.modelKey && !pendingRestore) return this.#disconnect('idle');
 
     const installDir = this.locate();
     if (!installDir) return this.#disconnect('lol-not-found');
@@ -180,10 +201,10 @@ class SettingsSync extends EventEmitter {
     // Pris avant toute attente : un choix fait dans Savana entre-temps annule la suite
     const generation = this.generation;
     const entry = this.state.accounts[session.key];
-    const isModel = session.key === this.state.modelKey;
+    const isModel = session.key === this.modelKey;
     if (!isModel && entry?.excluded && !entry.restorePending) return this.#setStatus('excluded');
     if (!isModel && !entry?.restorePending) {
-      if (!this.#activeProfile()) return this.#setStatus('no-profile');
+      if (!this.profile) return this.#setStatus(this.modelKey ? 'no-profile' : 'idle');
       if (session.done) return;
     }
 
@@ -210,7 +231,7 @@ class SettingsSync extends EventEmitter {
 
     const settings = filterPortable(raw);
     const hash = JSON.stringify(settings);
-    const active = this.#activeProfile();
+    const active = this.profile;
     if (active && hash === JSON.stringify(active.settings)) {
       session.candidate = null;
       return this.#setStatus('model-connected');
@@ -221,8 +242,8 @@ class SettingsSync extends EventEmitter {
     }
     if (Date.now() - session.candidate.at < this.timings.debounceMs) return;
 
-    const profile = { modelKey: session.key, savedAt: new Date().toISOString(), settings };
-    this.store.saveProfile(profile);
+    const profile = { savedAt: new Date().toISOString(), settings };
+    this.store.saveProfile(session.key, profile);
     this.profile = profile;
     session.candidate = null;
     this.#setStatus('model-connected');
@@ -242,7 +263,7 @@ class SettingsSync extends EventEmitter {
       if (!isUsable(before)) throw new Error('Réglages du compte incomplets');
       await check();
 
-      const wanted = kind === 'restored' ? this.store.loadOriginal(session.puuid) : this.#activeProfile().settings;
+      const wanted = kind === 'restored' ? this.store.loadOriginal(session.puuid) : this.profile.settings;
       const patch = buildPatch(wanted, before);
       const changed = !isEmptyPatch(patch.game) || !isEmptyPatch(patch.input);
 
@@ -292,16 +313,15 @@ class SettingsSync extends EventEmitter {
   #finish(session, last) {
     session.done = true;
     this.#record(session, last);
-    if (last.result === 'restored') {
-      this.state.accounts[session.key].restorePending = false;
-      this.store.saveState(this.state);
-    }
     this.#setStatus(last.result === 'restored' ? 'excluded' : 'synced');
   }
 
   #record(session, last) {
-    this.#entry(this.state, session.key).last = { ...last, at: new Date().toISOString() };
-    this.store.saveState(this.state);
+    this.#save(state => {
+      const entry = this.#entry(state, session.key);
+      entry.last = { ...last, at: new Date().toISOString() };
+      if (last.result === 'restored') entry.restorePending = false;
+    });
   }
 
   async #assertWritable(lcu) {
@@ -328,30 +348,53 @@ class SettingsSync extends EventEmitter {
       || this.accounts.find(a => !linked(a) && sameRiotId(a.riotId, riotId));
     if (!match) return null;
     if (linked(match) !== puuid) {
-      this.#entry(this.state, match.key).puuid = puuid;
-      this.store.saveState(this.state);
+      this.#save(state => { this.#entry(state, match.key).puuid = puuid; });
     }
     return match.key;
   }
 
-  #activeProfile() {
-    return this.state.modelKey && this.profile?.modelKey === this.state.modelKey ? this.profile : null;
+  #isListed(key) {
+    return this.accounts.some(a => a.key === key);
+  }
+
+  #assertListed(key) {
+    if (!this.#isListed(key)) throw new Error('Compte absent de Savana');
+  }
+
+  /** Retrouve le modèle de la liste courante et son profil. Vrai si le modèle a changé. */
+  #refreshModel() {
+    const next = this.state.modelKeys.find(k => this.#isListed(k)) || null;
+    if (next === this.modelKey) return false;
+    this.modelKey = next;
+    this.profile = next && this.store.loadProfile(next);
+    return true;
   }
 
   #entry(state, key) {
     return (state.accounts[key] ??= {});
   }
 
-  /** Enregistre un choix de l'utilisateur, puis annule ce qui tournait avec l'ancien. */
-  #update(mutate) {
-    const next = structuredClone(this.state);
+  /** Repart du fichier : un autre Savana ouvert a pu y enregistrer ses propres choix. */
+  #save(mutate) {
+    const next = this.store.loadState();
     mutate(next);
     this.store.saveState(next);
     this.state = next;
-    this.#invalidate();
-    if (this.session) Object.assign(this.session, { done: false, attempts: 0, retryAt: 0, candidate: null });
+  }
+
+  /** Enregistre un choix de l'utilisateur, puis annule ce qui tournait avec l'ancien. */
+  #update(mutate) {
+    this.#save(mutate);
+    this.#refreshModel();
+    this.#restart();
     this.#publish();
     this.#wake();
+  }
+
+  /** Annule l'opération en cours et traite le compte connecté comme s'il venait d'arriver. */
+  #restart() {
+    this.#invalidate();
+    if (this.session) Object.assign(this.session, { done: false, attempts: 0, retryAt: 0, candidate: null });
   }
 
   #invalidate() {
