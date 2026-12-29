@@ -15,6 +15,15 @@ const DESKTOP_ONLY = 'Disponible seulement dans l\'application installée';
 // Reconnexion de tous les comptes en cours : bloque les autres actions de session
 const redoingAll = ref(false);
 let stopped = false;
+// Nombre d'ouvertures de LoL en cours : une nouvelle demande remplace la précédente
+const opening = ref(0);
+
+const NOT_OPENED = {
+  'session-refused': 'Riot refuse la session',
+  'riot-silent': 'Riot est ouvert, mais n\'indique pas si le compte est connecté. Réessaie.',
+  'riot-closed': 'Riot se ferme tout seul. Réessaie.',
+  timeout: 'Riot n\'a pas ouvert LoL à temps. Regarde s\'il affiche une mise à jour ou un message.'
+};
 
 /** 'ok', 'old' (Riot la refuse souvent) ou 'missing' */
 export const sessionState = (account) => {
@@ -50,11 +59,11 @@ const storeSession = async (account) => {
 };
 
 /**
- * Affiche les identifiants pendant que l'utilisateur se connecte dans Riot.
+ * Affiche les identifiants, sous `intro`, pendant que l'utilisateur se connecte dans Riot.
  * La fenêtre se valide seule dès que la connexion est détectée.
  * @returns {Promise<'confirm'|'cancel'|'third'>}
  */
-const askManualLogin = async (account, { title, cancelText, thirdText = '' }) => {
+const askManualLogin = async (account, { title, intro = '', cancelText, thirdText = '' }) => {
   let done = false;
   desktop.waitRiotLogin({ timeout: 120000 }).then(res => { if (!done && res.loggedIn) answer('confirm'); });
 
@@ -62,7 +71,7 @@ const askManualLogin = async (account, { title, cancelText, thirdText = '' }) =>
   const before = { username: current?.username || account.UserName || '', password: current?.password || '' };
   const { action, data } = await showConfirm({
     title,
-    message: `Connecte-toi à ${accountName(account)} dans le client Riot, en cochant « Rester connecté ».\nSavana détecte la connexion et enregistre la session.`,
+    message: `${intro && `${intro}\n`}Connecte-toi à ${accountName(account)} dans le client Riot, en cochant « Rester connecté ».\nSavana détecte la connexion et enregistre la session.`,
     confirmText: 'C\'est fait',
     cancelText,
     thirdText,
@@ -102,19 +111,69 @@ async function connect(account) {
   await openSession(account);
 }
 
-const openSession = async (account) => {
-  const name = accountName(account);
+/** Attend que LoL soit ouvert. Rend 'opened', 'session-refused' ou 'cancelled', et lève une erreur sinon. */
+const waitForLeague = async (open) => {
+  opening.value++;
   try {
-    const res = await desktop.loadSession(account.SessionKey);
+    const res = await open();
     if (!res.success) throw new Error(res.error || 'erreur inconnue');
-    if (res.leagueStarted === false) showToast(`Riot est ouvert, mais LoL n'a pas démarré. La session de ${name} est peut-être à refaire.`, 'error');
-    else showToast(`LoL démarre sur ${name}`, 'success');
-  } catch (err) {
-    showToast(`Connexion à ${name} impossible : ${err.message}`, 'error');
+    if (res.opened) return 'opened';
+    if (res.reason === 'session-refused' || res.reason === 'cancelled') return res.reason;
+    throw new Error(NOT_OPENED[res.reason] || 'erreur inconnue');
+  } finally {
+    opening.value--;
   }
 };
 
-/** Enregistre la session du compte, en passant par une connexion dans Riot s'il n'y est pas déjà connecté. */
+const announceOpened = (name) => showToast(`LoL est ouvert sur ${name}`, 'success');
+const announceNotOpened = (name, reason) => showToast(`LoL n'est pas ouvert sur ${name} : ${reason}`, 'error');
+
+/** Change de compte avec la session enregistrée. Si Riot la refuse, propose de la refaire. */
+const openSession = async (account) => {
+  const name = accountName(account);
+  try {
+    const result = await waitForLeague(() => desktop.loadSession(account.SessionKey));
+    if (result === 'opened') announceOpened(name);
+    // Riot est déjà ouvert sur son écran de connexion
+    if (result === 'session-refused') await signInAndOpen(account, `Riot refuse la session de ${name} : elle a expiré ou a été fermée.`);
+  } catch (err) {
+    announceNotOpened(name, err.message);
+  }
+};
+
+/** Connexion à la main dans Riot déjà ouvert, puis session enregistrée et LoL ouvert. */
+const signInAndOpen = async (account, intro) => {
+  await desktop.resetAbortFlag();
+  const answered = await askManualLogin(account, { title: `Refaire la session de ${accountName(account)}`, intro, cancelText: 'Annuler' });
+  if (answered !== 'confirm') return await desktop.abortRiotOperations();
+  await new Promise(resolve => setTimeout(resolve, 1000)); // Riot finit d'écrire ses jetons
+  await storeAndOpen(account);
+};
+
+/** Enregistre la session ouverte dans Riot, puis ouvre LoL. */
+const storeAndOpen = async (account) => {
+  const name = accountName(account);
+  try {
+    await storeSession(account);
+    showToast(`Session de ${name} enregistrée`, 'success');
+  } catch (err) {
+    return showToast(`Session de ${name} non enregistrée : ${err.message}`, 'error');
+  }
+  await fetchAccounts();
+  try {
+    const result = await waitForLeague(() => desktop.openLeague());
+    if (result === 'opened') announceOpened(name);
+    // Pas de nouvelle fenêtre : l'utilisateur vient de se connecter, il tournerait en rond
+    if (result === 'session-refused') announceNotOpened(name, 'Riot n\'est connecté à aucun compte');
+  } catch (err) {
+    announceNotOpened(name, err.message);
+  }
+};
+
+/** Arrête l'ouverture de LoL en cours. Riot reste ouvert. */
+const stopOpening = () => desktop?.abortRiotOperations();
+
+/** Enregistre la session du compte, en passant par une connexion dans Riot s'il n'y est pas déjà connecté, puis ouvre LoL. */
 async function redoSession(account) {
   if (!desktop) return showToast(DESKTOP_ONLY, 'error');
   const name = accountName(account);
@@ -123,26 +182,28 @@ async function redoSession(account) {
     if (!login || !matches(account, login)) {
       const { action } = await showConfirm({
         title: `Refaire la session de ${name}`,
-        message: `${sessionNote(account)}\nRiot et LoL vont se fermer, puis Riot s'ouvre pour que tu te connectes à ce compte.`,
+        message: `${sessionNote(account)}\nRiot et LoL vont se fermer, puis Riot s'ouvre pour que tu te connectes à ce compte. LoL s'ouvre ensuite.`,
         confirmText: 'Ouvrir Riot',
         thirdText: account.hasSession ? 'Essayer la session actuelle' : ''
       });
       if (action === 'third') return await openSession(account);
       if (action !== 'confirm') return;
 
-      await desktop.resetAbortFlag();
-      await desktop.launchRiotOnly();
-      const answered = await askManualLogin(account, { title: `Refaire la session de ${name}`, cancelText: 'Annuler' });
-      if (answered !== 'confirm') return await desktop.abortRiotOperations();
-      await new Promise(resolve => setTimeout(resolve, 1000)); // Riot finit d'écrire ses jetons
+      await openRiotOnly();
+      await signInAndOpen(account);
+    } else {
+      await storeAndOpen(account);
     }
-    await storeSession(account);
-    showToast(`Session de ${name} enregistrée`, 'success');
   } catch (err) {
-    showToast(`Session de ${name} non enregistrée : ${err.message}`, 'error');
+    showToast(`Session de ${name} non refaite : ${err.message}`, 'error');
   }
-  await fetchAccounts();
 }
+
+/** Riot sans LoL, pour s'y connecter à la main. */
+const openRiotOnly = async () => {
+  const res = await desktop.launchRiotOnly();
+  if (!res.success) throw new Error(res.error || 'Riot ne s\'ouvre pas');
+};
 
 const sessionNote = (account) => {
   if (!account.hasSession) return 'Aucune session enregistrée pour ce compte.';
@@ -199,7 +260,7 @@ const redoOne = async (account, position, total) => {
     const res = await desktop.loadSessionRiotOnly(account.SessionKey, { timeout: 25000, label });
     if (!stopped && res.success && res.clientStarted) loggedIn = (await desktop.checkRiotLogin()).loggedIn;
   } else {
-    await desktop.launchRiotOnly();
+    await openRiotOnly();
   }
   if (stopped) return 'stopped';
 
@@ -287,5 +348,5 @@ function stopRedoAll() {
 }
 
 export const useSessions = () => ({
-  redoingAll, connect, redoSession, forgetSession, signOut, redoAllSessions, stopRedoAll
+  redoingAll, opening, stopOpening, connect, redoSession, forgetSession, signOut, redoAllSessions, stopRedoAll
 });

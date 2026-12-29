@@ -32,10 +32,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('save-session', { filename });
   },
 
-  // Charger la session pour le smurf
-  loadSession: (filename, options = {}) => {
-    return ipcRenderer.invoke('load-session', { filename, ...options });
+  // Changer de compte : rend { success, opened, reason } quand LoL est ouvert, ou ne le sera pas
+  loadSession: (filename) => {
+    return ipcRenderer.invoke('load-session', { filename });
   },
+
+  // Ouvrir LoL sur le compte déjà connecté à Riot, même réponse
+  openLeague: () => ipcRenderer.invoke('open-league'),
 
   // Mettre à jour le statut de l'overlay depuis le renderer
   updateLaunchStatus: (data) => ipcRenderer.invoke('update-launch-status', data),

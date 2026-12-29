@@ -4,7 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const { exec } = require('child_process');
 const { promisify } = require('util');
-const { killRiotClient, getAllPossibleRiotPaths, launchLeague, launchRiotClientOnly, getRiotClientExecutable } = require('./riotTokens.cjs');
+const { killProcesses, listProcesses, getAllPossibleRiotPaths, startRiot } = require('./riotTokens.cjs');
+const { createRiotLauncher } = require('./riotLaunch.cjs');
+const { readRiotLogin } = require('./riotLogin.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
 const { createNotes } = require('./notes.cjs');
 const { autoUpdater } = require('electron-updater');
@@ -296,6 +298,7 @@ let abortFlag = false;
 
 ipcMain.handle('abort-riot-operations', () => {
   abortFlag = true;
+  launcher.cancel();
   return { success: true };
 });
 
@@ -304,99 +307,18 @@ ipcMain.handle('reset-abort-flag', () => {
   return { success: true };
 });
 
-// =====================================================
-// RIOT CLIENT LOCKFILE & AUTH CHECK
-// =====================================================
+const checkRiotLogin = () => readRiotLogin(RIOT_PATH.config);
 
-/**
- * Parse the Riot Client lockfile to get the local API connection info.
- * Lockfile format: name:pid:port:password:protocol
- */
-function parseLockfile() {
-  const lockfilePath = path.join(RIOT_PATH.config, 'lockfile');
-  if (!fs.existsSync(lockfilePath)) return null;
-  try {
-    const content = fs.readFileSync(lockfilePath, 'utf8').trim();
-    const parts = content.split(':');
-    if (parts.length < 5) return null;
-    return { name: parts[0], pid: parts[1], port: parts[2], password: parts[3], protocol: parts[4] };
-  } catch (e) {
-    return null;
+const launcher = createRiotLauncher({
+  listProcesses,
+  killProcesses,
+  startRiot,
+  checkLogin: async () => (await checkRiotLogin()).state,
+  report: (message) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('launch-status', message ? { status: 'loading', message } : { status: 'idle' });
   }
-}
-
-/**
- * Check if the Riot Client is logged in by hitting its local API.
- * Returns { loggedIn: true/false, error?: string }
- */
-async function checkRiotLogin() {
-  const lock = parseLockfile();
-  if (!lock) return { loggedIn: false, error: 'no lockfile' };
-
-  try {
-    const https = require('https');
-    const auth = Buffer.from(`riot:${lock.password}`).toString('base64');
-    const url = `https://127.0.0.1:${lock.port}/rso-auth/v1/authorization`;
-
-    const result = await new Promise((resolve, reject) => {
-      const req = https.get(url, {
-        headers: { 'Authorization': `Basic ${auth}` },
-        rejectUnauthorized: false
-      }, (res) => {
-        let data = '';
-        res.on('data', chunk => data += chunk);
-        res.on('end', () => {
-          if (res.statusCode === 200) {
-            try {
-              const json = JSON.parse(data);
-              // If we get a valid response with a subject (PUUID), user is logged in
-              resolve({ loggedIn: !!(json.subject || json.accessToken || json.token), puuid: json.subject || null });
-            } catch {
-              resolve({ loggedIn: false });
-            }
-          } else if (res.statusCode === 404) {
-            // Endpoint not found — try alternative check
-            resolve({ loggedIn: false, tryAlt: true });
-          } else {
-            resolve({ loggedIn: false });
-          }
-        });
-      });
-      req.on('error', (e) => resolve({ loggedIn: false, error: e.message }));
-      req.setTimeout(3000, () => { req.destroy(); resolve({ loggedIn: false, error: 'timeout' }); });
-    });
-
-    // If rso-auth didn't work, try /entitlements/v1/token
-    if (result.tryAlt) {
-      const altUrl = `https://127.0.0.1:${lock.port}/entitlements/v1/token`;
-      return await new Promise((resolve) => {
-        const req = https.get(altUrl, {
-          headers: { 'Authorization': `Basic ${auth}` },
-          rejectUnauthorized: false
-        }, (res) => {
-          let data = '';
-          res.on('data', chunk => data += chunk);
-          res.on('end', () => {
-            if (res.statusCode === 200) {
-              try {
-                const json = JSON.parse(data);
-                resolve({ loggedIn: !!(json.accessToken || json.token) });
-              } catch { resolve({ loggedIn: false }); }
-            } else {
-              resolve({ loggedIn: false });
-            }
-          });
-        });
-        req.on('error', () => resolve({ loggedIn: false }));
-        req.setTimeout(3000, () => { req.destroy(); resolve({ loggedIn: false }); });
-      });
-    }
-
-    return result;
-  } catch (e) {
-    return { loggedIn: false, error: e.message };
-  }
-}
+});
 
 ipcMain.handle('check-riot-login', async () => {
   return await checkRiotLogin();
@@ -589,78 +511,33 @@ ipcMain.handle('update-launch-status', (event, data) => {
   if (mainWindow) mainWindow.webContents.send('launch-status', data);
 });
 
+// Changement de compte : LoL est ouvert (`opened`), ou `reason` dit pourquoi il ne l'est pas
 ipcMain.handle('load-session', async (event, { filename }) => {
-  const send = (message) => {
-    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message });
-  };
-
   try {
-    if (!filename) throw new Error('Filename requis');
-    console.log(`[Load] Starting load-session for: ${filename}`);
-
-    const sessionDir = getSessionDir(filename);
-    const sessionContent = readSessionFile(sessionDir);
+    const sessionContent = readSessionFile(getSessionDir(filename));
     if (!sessionContent) throw new Error('Aucune session sauvegardée pour ce compte');
-    console.log(`[Load] Session found: ${sessionDir}`);
-
-    const possiblePaths = getAllPossibleRiotPaths();
-    if (possiblePaths.length === 0) throw new Error('Aucune installation Riot trouvée');
-
-    send('Fermeture de Riot...');
-    console.log('[Load] Killing Riot/League processes...');
-    await killRiotClient();
-    console.log('[Load] Processes killed, waiting before inject...');
-    await sleep(500);
-
-    const restored = injectSession(sessionContent, possiblePaths, '[Load]');
-    if (!restored) throw new Error('Dossier Data Riot introuvable');
-
-    send('Ouverture de LoL...');
-    console.log('[Load] Launching League...');
-    await launchLeague();
-    console.log('[Load] League launch command sent');
-
-    // Le Riot Client peut ignorer --launch-product (redémarrage après mise à jour,
-    // session encore en validation) et rester seul ouvert : tant que League n'est
-    // pas apparu, on renvoie l'ordre à l'instance déjà lancée.
-    const LEAGUE_TIMEOUT = 90000;
-    const RELAUNCH_EVERY = 15000;
-    const startTime = Date.now();
-    let lastLaunch = startTime;
-    let leagueStarted = false;
-    while (Date.now() - startTime < LEAGUE_TIMEOUT) {
-      if (await isLeagueClientRunning()) {
-        leagueStarted = true;
-        break;
-      }
-      if (Date.now() - lastLaunch >= RELAUNCH_EVERY) {
-        console.log('[Load] League not started yet, re-sending launch command');
-        await launchLeague();
-        lastLaunch = Date.now();
-      }
-      send(`Ouverture de LoL... ${Math.floor((Date.now() - startTime) / 1000)} s`);
-      await sleep(1000);
-    }
-    console.log(leagueStarted ? '[Load] League client detected' : '[Load] Timeout — League not detected');
-
-    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'idle' });
-    return { success: true, leagueStarted };
-
+    const result = await launcher.switchAccount(() => {
+      if (!injectSession(sessionContent, getAllPossibleRiotPaths(), '[Load]')) throw new Error('Dossier Data Riot introuvable');
+    });
+    console.log(`[Load] ${result.opened ? 'LoL ouvert' : `LoL non ouvert : ${result.reason}`}`);
+    return { success: true, ...result };
   } catch (error) {
     console.error('[Load] Error:', error.message);
-    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'idle' });
     return { success: false, error: error.message };
   }
 });
 
-async function isLeagueClientRunning() {
+// Ouvre LoL sur le compte déjà connecté à Riot (après une connexion à la main)
+ipcMain.handle('open-league', async () => {
   try {
-    const { stdout } = await execAsync('tasklist /FI "IMAGENAME eq LeagueClient.exe" /NH');
-    return /LeagueClient\.exe/i.test(stdout);
-  } catch {
-    return false;
+    const result = await launcher.openLeague();
+    console.log(`[Open] ${result.opened ? 'LoL ouvert' : `LoL non ouvert : ${result.reason}`}`);
+    return { success: true, ...result };
+  } catch (error) {
+    console.error('[Open] Error:', error.message);
+    return { success: false, error: error.message };
   }
-}
+});
 
 async function countRiotClientUi() {
   try {
@@ -688,7 +565,7 @@ ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 300
 
     send('Fermeture de Riot...');
     console.log('[RiotOnly] Killing processes...');
-    await killRiotClient();
+    await launcher.closeRiot();
     await sleep(500);
 
     const sessionContent = readSessionFile(getSessionDir(filename));
@@ -705,7 +582,7 @@ ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 300
 
     send('Ouverture de Riot...');
     console.log('[RiotOnly] Launching Riot Client...');
-    await launchRiotClientOnly();
+    await startRiot();
 
     // Wait for Riot Client UI to appear
     const timeoutSec = Math.floor(timeout / 1000);
@@ -741,7 +618,7 @@ ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 300
 ipcMain.handle('launch-riot-only', async () => {
   try {
     console.log('[LaunchClean] Killing processes...');
-    await killRiotClient();
+    await launcher.closeRiot();
     await sleep(1500);
 
     // Delete session YAML so user gets a fresh login screen
@@ -752,7 +629,7 @@ ipcMain.handle('launch-riot-only', async () => {
     }
     console.log('[LaunchClean] Session YAML deleted, launching Riot Client...');
 
-    await launchRiotClientOnly();
+    await startRiot();
     return { success: true };
   } catch (error) {
     console.error('[LaunchClean] Error:', error.message);
@@ -820,7 +697,7 @@ ipcMain.handle('get-saved-sessions', async () => {
 ipcMain.handle('reset-riot-client', async () => {
   try {
     if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: 'Fermeture de Riot...' });
-    await killRiotClient();
+    await launcher.closeRiot();
     await sleep(1000);
 
     const possiblePaths = getAllPossibleRiotPaths();
@@ -835,15 +712,13 @@ ipcMain.handle('reset-riot-client', async () => {
       }
     }
 
-    const clientPath = getRiotClientExecutable() || 'C:\\Riot Games\\Riot Client\\RiotClientServices.exe';
     if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: 'Ouverture de Riot...' });
-    try {
-      exec(`"${clientPath}"`);
-    } catch (execErr) { }
+    await startRiot();
     if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'idle' });
 
     return { success: true, message: deleted ? 'Client réinitialisé' : 'Client relancé' };
   } catch (error) {
+    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'idle' });
     return { success: false, error: error.message };
   }
 });
@@ -872,7 +747,7 @@ ipcMain.handle('restore-riot-session', async () => {
     const backupContent = readSessionFile(backupDir);
     if (!backupContent) return { success: false, error: 'no backup found' };
 
-    await killRiotClient();
+    await launcher.closeRiot();
     await sleep(1500);
 
     // Restore YAML
@@ -896,7 +771,7 @@ ipcMain.handle('restore-riot-session', async () => {
     removeSessionFiles(backupDir);
 
     // Relaunch Riot Client
-    await launchRiotClientOnly();
+    await startRiot();
     return { success: true };
   } catch (e) {
     return { success: false, error: e.message };

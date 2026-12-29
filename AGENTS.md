@@ -29,7 +29,7 @@ npm run release          # Build the Windows installer and publish it to GitHub 
 node server/scripts/cleanup_ranks.js   # Wipe all local rank data
 ```
 
-- **Test**: `npm test` (`node --test`, covers `electron/lolSettings` against a fake LoL client, and `electron/notes.cjs`).
+- **Test**: `npm test` (`node --test`, covers `electron/lolSettings` against a fake LoL client, `electron/notes.cjs`, the Riot launch against fake processes, and the composables bundled with esbuild).
 - **Lint, typecheck**: none configured.
 - **Migrate**: no command. Migrations run in `initDb()` when the backend starts. The `init-db`, `check-db` and `migrate-db` npm scripts point to files that no longer exist.
 - **Push to `master`**: no CI workflow, but it redeploys the landing page (Vercel) and GitHub Pages (served from `docs/`, so everything in that folder is public).
@@ -63,13 +63,22 @@ Three processes work together:
 - Invariants: LoL is written to only by `apply()` and `putBack()`, called by a click, never by the polling loop. Each write needs a Savana account, a saved backup, `ready === true` and phase `None`/`Lobby`. A backup only goes back to the account it came from. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
 - The account list comes from the Vue app (`src/composables/useLolSettings.js`), so accounts are only known once the user is logged in.
 
+### Account switch
+
+`electron/riotLaunch.cjs` decides, without touching Windows itself (`main.cjs` gives it `riotTokens.cjs` for processes and `riotLogin.cjs` for the login state): close Riot and check it is closed, inject the session, launch, then ask Riot again until LoL is really open.
+
+- LoL is open when its window process (`LeagueClientUx.exe`) stays up, never on `LeagueClient.exe` alone.
+- `load-session` and `open-league` return `{ success, opened, reason }`. Success is only announced on `opened`; `session-refused` leads to a manual login, then `open-league`.
+- Every account switch opens LoL. Only "Refaire toutes les sessions" (`load-session-riot-only`) stops at Riot.
+- The last request wins: `closeRiot()`, a new switch or `cancel()` ends the one in progress.
+
 ### Account notes
 
 `electron/notes.cjs` stores them in `{userData}/notes.json`, keyed by `session_key`, over IPC (`notes:*`). They are not in the DB nor in exports.
 
 ### IPC bridge
 
-`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), resetRiotClient, getApiConfig, `lolSettings` (save, apply, history, put back), `notes`, and a `launch-status` event listener for the status bar.
+`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), `openLeague`, resetRiotClient, getApiConfig, `lolSettings` (save, apply, history, put back), `notes`, and a `launch-status` event listener for the status bar.
 
 ## Database
 

@@ -4,6 +4,7 @@
     <span class="text ellipsis">{{ text }}</span>
     <progress v-if="step" :value="step.done" :max="step.total" :aria-label="`Compte ${step.done} sur ${step.total}`"></progress>
     <button v-if="redoingAll" type="button" class="btn-text" @click="stopRedoAll">Tout arrêter</button>
+    <button v-else-if="opening" type="button" class="btn-text" @click="stopOpening">Arrêter</button>
   </div>
 </template>
 
@@ -13,7 +14,7 @@ import AppIcon from './AppIcon.vue';
 import { useSessions } from '../composables/useSessions';
 
 // Ce que fait Riot en ce moment : fermeture, ouverture, attente (messages d'electron/main.cjs)
-const { redoingAll, stopRedoAll } = useSessions();
+const { redoingAll, stopRedoAll, opening, stopOpening } = useSessions();
 const message = ref('');
 
 window.electronAPI?.onLaunchStatus?.(({ status, message: next }) => {

@@ -95,3 +95,10 @@
 - **Question** : les notes saisies n'étaient enregistrées nulle part et disparaissaient à la fermeture.
 - **Options envisagées** : une colonne dans la base (écarté : la refonte ne devait pas changer la base ni le format d'export) ; un fichier local.
 - **Choix** : `{userData}/notes.json`, rangé par clé de compte. Contrepartie : les notes ne sont pas dans l'export.
+
+## 2026-12-29 : un changement de compte ouvre toujours LoL
+
+- **Question** : après un changement de compte, seul le client Riot s'ouvrait parfois, alors que Savana annonçait un succès ou abandonnait au bout de 90 secondes.
+- **Choix** : Savana n'annonce le succès que lorsque la fenêtre de LoL est ouverte, et insiste tant qu'elle ne l'est pas (20 minutes au plus, pour laisser passer une mise à jour, avec un bouton « Arrêter »). Si Riot refuse la session, Savana le dit, propose de la refaire, puis ouvre LoL. « Session à refaire » ouvre aussi LoL à la fin.
+- **Seule exception** : « Refaire toutes les sessions » s'arrête au client Riot, car les comptes défilent un par un.
+- **Effets pour l'utilisateur** : une session n'est jugée refusée qu'après 30 secondes sans connexion, le temps que Riot la valide.
