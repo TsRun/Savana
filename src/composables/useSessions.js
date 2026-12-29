@@ -32,30 +32,53 @@ export const sessionState = (account) => {
   return age !== null && age > SESSION_MAX_DAYS ? 'old' : 'ok';
 };
 
-const sameId = (a, b) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 // === COMPTE CONNECTÉ À RIOT ===
 
-/** { puuid, riotId } du compte connecté au client Riot, ou null. */
+/** { state, loggedIn, puuid, riotId } du client Riot. Son nom arrive parfois quelques secondes après la connexion. */
+async function readRiotAccount() {
+  for (let tries = 0; ; tries++) {
+    const login = await desktop.readRiotAccount();
+    if (!login.loggedIn || login.riotId || tries === 4) return login;
+    await wait(1000);
+  }
+}
+
+/** Même chose, avec `account` : le compte de Savana connecté, ou null s'il n'est pas reconnu. */
 const readRiotLogin = async () => {
-  const { loggedIn, puuid } = await desktop.checkRiotLogin();
-  if (!loggedIn) return null;
-  const info = await request('/riot-client/current-account').catch(() => null);
-  return { puuid, riotId: info?.gameName ? `${info.gameName}#${info.tagLine}` : null };
+  const login = await readRiotAccount();
+  if (!login.loggedIn) return { ...login, account: null };
+  const { id } = await request('/smurfs/identify', { method: 'POST', body: { puuid: login.puuid, riotId: login.riotId } })
+    .catch(() => ({ id: null }));
+  return { ...login, account: accounts.value.find(a => a.id === id) || null };
 };
 
-const matches = (account, login) => account.PUUID === login.puuid || sameId(account.Pseudo, login.riotId);
+/** À dire quand Riot n'a pas de compte connecté. */
+export const notLoggedIn = ({ state }) => (state === 'out' ? 'Riot n\'est connecté à aucun compte' : 'Riot est fermé ou ne répond pas');
 
-/** Enregistre la session ouverte dans Riot pour ce compte. Lève une erreur si c'est celle d'un autre compte. */
-const storeSession = async (account) => {
+/**
+ * Enregistre la session ouverte dans Riot pour ce compte. Lève une erreur, sans toucher à la session
+ * déjà enregistrée, si personne n'est connecté ou si c'est un autre compte.
+ * Compte non reconnu : `ask` demande à l'utilisateur, sinon c'est un refus.
+ */
+const storeSession = async (account, { ask = false } = {}) => {
   const login = await readRiotLogin();
-  const other = login && !matches(account, login) && accounts.value.find(a => matches(a, login));
-  if (other) throw new Error(`Riot est connecté à ${accountName(other)}`);
+  if (!login.loggedIn) throw new Error(notLoggedIn(login));
+  if (login.account && login.account.id !== account.id) throw new Error(`Riot est connecté à ${accountName(login.account)}`);
+  if (!login.account) {
+    const connected = login.riotId || 'un compte sans nom lisible';
+    const ok = ask && await confirmed({
+      title: 'Est-ce le bon compte ?',
+      message: `Riot est connecté à ${connected}, que Savana ne reconnaît pas.\nEnregistrer sa session pour ${account.Pseudo} ? Elle remplacera celle qui existe.`,
+      confirmText: 'Oui, enregistrer',
+      cancelText: 'Non'
+    });
+    if (!ok) throw new Error(`Riot est connecté à ${connected}, que Savana ne reconnaît pas`);
+  }
 
   const res = await desktop.saveSession(account.SessionKey);
   if (!res.success) throw new Error(res.error || 'erreur inconnue');
-  // Le pseudo a pu changer depuis l'ajout du compte
-  if (login?.puuid) await request('/smurfs/sync-riot-id', { method: 'POST', body: { puuid: login.puuid } }).catch(() => {});
 };
 
 /**
@@ -146,7 +169,7 @@ const signInAndOpen = async (account, intro) => {
   await desktop.resetAbortFlag();
   const answered = await askManualLogin(account, { title: `Refaire la session de ${accountName(account)}`, intro, cancelText: 'Annuler' });
   if (answered !== 'confirm') return await desktop.abortRiotOperations();
-  await new Promise(resolve => setTimeout(resolve, 1000)); // Riot finit d'écrire ses jetons
+  await wait(1000); // Riot finit d'écrire ses jetons
   await storeAndOpen(account);
 };
 
@@ -154,7 +177,7 @@ const signInAndOpen = async (account, intro) => {
 const storeAndOpen = async (account) => {
   const name = accountName(account);
   try {
-    await storeSession(account);
+    await storeSession(account, { ask: true });
     showToast(`Session de ${name} enregistrée`, 'success');
   } catch (err) {
     return showToast(`Session de ${name} non enregistrée : ${err.message}`, 'error');
@@ -179,7 +202,7 @@ async function redoSession(account) {
   const name = accountName(account);
   try {
     const login = await readRiotLogin();
-    if (!login || !matches(account, login)) {
+    if (login.account?.id !== account.id) {
       const { action } = await showConfirm({
         title: `Refaire la session de ${name}`,
         message: `${sessionNote(account)}\nRiot et LoL vont se fermer, puis Riot s'ouvre pour que tu te connectes à ce compte. LoL s'ouvre ensuite.`,
@@ -269,7 +292,7 @@ const redoOne = async (account, position, total) => {
     if (stopped || action === 'third') return 'stopped';
     if (action !== 'confirm') return 'skipped';
   }
-  await new Promise(resolve => setTimeout(resolve, 1000)); // Riot finit d'écrire ses jetons
+  await wait(1000); // Riot finit d'écrire ses jetons
   if (stopped) return 'stopped';
   await storeSession(account);
   return 'saved';
@@ -291,7 +314,8 @@ async function redoAllSessions() {
   stopped = false;
   await desktop.resetAbortFlag();
   const list = [...accounts.value];
-  const count = { saved: 0, skipped: 0, failed: 0 };
+  const count = { saved: 0, skipped: 0 };
+  const failures = [];
   let startedLoggedIn = false;
   let alreadyDone = null;
 
@@ -299,10 +323,10 @@ async function redoAllSessions() {
     // Le compte déjà connecté est enregistré tout de suite, sans fermer Riot
     try {
       const login = await readRiotLogin();
-      if (login) {
+      if (login.loggedIn) {
         startedLoggedIn = true;
         await desktop.backupRiotSession();
-        const account = list.find(a => matches(a, login));
+        const account = list.find(a => a.id === login.account?.id);
         if (account) {
           await storeSession(account);
           alreadyDone = account.id;
@@ -322,7 +346,7 @@ async function redoAllSessions() {
         if (result === 'stopped') { stopped = true; break; }
         count[result]++;
       } catch (err) {
-        count.failed++;
+        failures.push(`${name} : ${err.message}`);
         showToast(`Session de ${name} non enregistrée : ${err.message}`, 'error');
       }
     }
@@ -336,8 +360,8 @@ async function redoAllSessions() {
   await fetchAccounts();
   const parts = [`enregistrées : ${count.saved}`];
   if (count.skipped) parts.push(`passées : ${count.skipped}`);
-  if (count.failed) parts.push(`en échec : ${count.failed}`);
-  showToast(`${stopped ? 'Arrêté' : 'Terminé'}. Sessions ${parts.join(', ')}`, count.failed ? 'error' : 'success');
+  if (failures.length) parts.push(`en échec : ${failures.length}`);
+  showToast([`${stopped ? 'Arrêté' : 'Terminé'}. Sessions ${parts.join(', ')}`, ...failures].join('\n'), failures.length ? 'error' : 'success');
 }
 
 /** Arrête la série après l'étape en cours. */
@@ -348,5 +372,5 @@ function stopRedoAll() {
 }
 
 export const useSessions = () => ({
-  redoingAll, opening, stopOpening, connect, redoSession, forgetSession, signOut, redoAllSessions, stopRedoAll
+  readRiotAccount, redoingAll, opening, stopOpening, connect, redoSession, forgetSession, signOut, redoAllSessions, stopRedoAll
 });

@@ -71,6 +71,7 @@ Three processes work together:
 - LoL is open when its window process (`LeagueClientUx.exe`) stays up, never on `LeagueClient.exe` alone.
 - `load-session` and `open-league` return `{ success, opened, reason }`. Success is only announced on `opened`; `session-refused` leads to a manual login, then `open-league`.
 - Every account switch opens LoL. Only "Refaire toutes les sessions" (`load-session-riot-only`) stops at Riot.
+- A session is only saved for the account Riot says is logged in (`storeSession`). `readRiotAccount` gives the local PUUID and Riot ID, `POST /api/smurfs/identify` finds the Savana account. The local PUUID rarely equals the stored one (the Riot API encrypts PUUIDs per key), so a mismatch alone never means another account. Never read the Riot ID from Riot's logs.
 - The last request wins: `closeRiot()`, a new switch or `cancel()` ends the one in progress.
 
 ### Account notes

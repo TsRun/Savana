@@ -137,9 +137,10 @@ export async function getRiotIdByPuuid(puuid) {
   }
 }
 
-export async function getPuuidByRiotId(gameName, tagLine) {
+/** `fresh` : redemande à Riot, au cas où le pseudo aurait changé de compte. */
+export async function getPuuidByRiotId(gameName, tagLine, { fresh = false } = {}) {
   const cacheKey = `${gameName}#${tagLine}`;
-  if (puuidCache.has(cacheKey)) return puuidCache.get(cacheKey);
+  if (!fresh && puuidCache.has(cacheKey)) return puuidCache.get(cacheKey);
 
   try {
     const url = `https://${ROUTING_VALUE}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`;

@@ -78,6 +78,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('check-riot-login');
   },
 
+  // Compte connecté à Riot : { state, loggedIn, puuid, riotId }
+  readRiotAccount: () => ipcRenderer.invoke('read-riot-account'),
+
   // Poll until Riot Client is logged in (or timeout)
   waitRiotLogin: (options = {}) => {
     return ipcRenderer.invoke('wait-riot-login', options);

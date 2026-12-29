@@ -18,6 +18,7 @@ li {
   color: var(--text);
   box-shadow: var(--shadow-pop);
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .success { color: var(--green-text); }
 .error { background: var(--red-bg); color: var(--text); }

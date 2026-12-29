@@ -50,4 +50,31 @@ async function readRiotLogin(configDir) {
   }
 }
 
-module.exports = { readRiotLogin };
+// Adresses qui donnent le Riot ID. Juste après une connexion, elles peuvent ne pas être prêtes.
+const NAME_SOURCES = [
+  ['/chat/v1/session', body => [body?.game_name, body?.game_tag]],
+  ['/player-account/aliases/v1/current-player', body => {
+    const alias = Array.isArray(body) && (body.find(a => a?.product === 'lol') || body[0]);
+    return [alias?.game_name, alias?.tag_line];
+  }]
+];
+
+/**
+ * Compte connecté, avec son Riot ID quand Riot le donne lui-même. Jamais lu dans les journaux :
+ * ils gardent le nom d'un compte déconnecté depuis longtemps.
+ * Le PUUID local peut différer de celui en base, que l'API Riot chiffre selon la clé utilisée.
+ * @returns {Promise<{state: string, loggedIn: boolean, puuid: string|null, riotId: string|null}>}
+ */
+async function readRiotAccount(configDir) {
+  const login = await readRiotLogin(configDir);
+  const lock = login.loggedIn && readLockfile(configDir);
+  if (lock) {
+    for (const [route, read] of NAME_SOURCES) {
+      const [name, tag] = await get(lock, route).then(({ status, body }) => (status === 200 ? read(body) : []), () => []);
+      if (name && tag) return { ...login, riotId: `${name}#${tag}` };
+    }
+  }
+  return { ...login, riotId: null };
+}
+
+module.exports = { readRiotLogin, readRiotAccount };

@@ -36,11 +36,13 @@ import AppIcon from './AppIcon.vue';
 import RiotIdInput from './RiotIdInput.vue';
 import { useApi } from '../composables/useApi';
 import { useAccounts } from '../composables/useAccounts';
+import { notLoggedIn, useSessions } from '../composables/useSessions';
 
 // added : { riotId, withSession }
 const emit = defineEmits(['close', 'added']);
 const { request } = useApi();
 const { desktop } = useAccounts();
+const { readRiotAccount } = useSessions();
 
 const id = useId();
 const riotId = ref('');
@@ -75,9 +77,10 @@ const submit = () => run('add', async () => {
 });
 
 const importConnected = () => run('import', async () => {
-  const current = await request('/riot-client/current-account');
-  if (!current.gameName || !current.tagLine) throw new Error('Compte introuvable dans Riot. Connecte-toi dans Riot, puis réessaie.');
-  const fullRiotId = `${current.gameName}#${current.tagLine}`;
+  const current = await readRiotAccount();
+  if (!current.loggedIn) throw new Error(`${notLoggedIn(current)}. Connecte-toi dans Riot, puis réessaie.`);
+  if (!current.riotId) throw new Error('Riot ne donne pas encore le nom de ce compte. Réessaie dans quelques secondes, ou saisis-le.');
+  const fullRiotId = current.riotId;
   // Compte déjà enregistré (409) : on met seulement sa session à jour
   const { SessionKey } = await add(fullRiotId).catch(err => {
     if (err.status === 409 && err.data?.SessionKey) return err.data;

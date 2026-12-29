@@ -5,18 +5,28 @@ const { loadModules } = require('./helpers.cjs');
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
 /** Interface branchée sur un faux Electron. `calls` : ce qu'elle lui a demandé, dans l'ordre. */
-async function setup({ session = { success: true, opened: true }, open = { success: true, opened: true }, launch = { success: true } } = {}) {
+async function setup({ session = { success: true, opened: true }, open = { success: true, opened: true }, launch = { success: true }, riot = {}, known = 1 } = {}) {
   const calls = [];
-  let loggedIn = false;
+  let loggedIn = !!riot.riotId;
+  const login = () => ({ state: loggedIn ? 'in' : 'out', loggedIn, puuid: loggedIn ? 'local' : null, riotId: loggedIn ? riot.riotId || 'Zephyr#EUW' : null });
   const answers = {
     loadSession: () => session,
+    loadSessionRiotOnly: () => ({ success: true, clientStarted: true }),
     openLeague: () => open,
     launchRiotOnly: () => launch,
-    checkRiotLogin: () => ({ loggedIn, puuid: loggedIn ? 'p1' : null }),
+    checkRiotLogin: login,
+    readRiotAccount: login,
     waitRiotLogin: () => new Promise(() => {}),
     saveSession: () => ({ success: true }),
-    getSavedSessions: () => ({ success: true, sessions: [] })
+    getSavedSessions: () => [{ name: 'k1', savedAt: new Date().toISOString() }, { name: 'k2', savedAt: new Date().toISOString() }]
   };
+  // `known` : id du compte de Savana que le serveur reconnaît, null s'il n'en reconnaît aucun
+  const replies = {
+    '/smurfs/identify': { id: known },
+    '/riot-client/current-account': { gameName: login().riotId?.split('#')[0], tagLine: 'EUW' },
+    '/smurfs': [{ id: 1, Pseudo: 'Zephyr#EUW', PUUID: 'p1', SessionKey: 'k1' }, { id: 2, Pseudo: 'Autre#EUW', PUUID: 'p2', SessionKey: 'k2' }]
+  };
+  const reply200 = (body) => ({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => body, text: async () => JSON.stringify(body) });
   global.window = {
     location: { protocol: 'http:' },
     electronAPI: new Proxy({}, {
@@ -26,10 +36,11 @@ async function setup({ session = { success: true, opened: true }, open = { succe
       }
     })
   };
-  global.fetch = async () => ({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({}), text: async () => '{}' });
+  global.fetch = async (url) => reply200(replies[Object.keys(replies).find(path => String(url).endsWith(path))] ?? {});
 
-  const ui = await loadModules('composables/useSessions.js', 'composables/useConfirm.js', 'composables/useToasts.js');
+  const ui = await loadModules('composables/useSessions.js', 'composables/useAccounts.js', 'composables/useConfirm.js', 'composables/useToasts.js');
   const { dialog, answer } = ui.useConfirm();
+  await ui.useAccounts().fetchAccounts();
   /** Attend la fenêtre suivante, note son texte et répond. */
   const reply = async (action, before = () => {}) => {
     for (let i = 0; i < 400 && !dialog.value; i++) await tick();
@@ -107,4 +118,56 @@ test('Riot ne s\'ouvre pas : erreur au lieu d\'une fenêtre de connexion sans Ri
   await Promise.race([done, new Promise(resolve => setTimeout(resolve, 300))]);
   assert.equal(ui.dialog.value, null);
   assert.match(ui.toasts().at(-1), /^error: .*Riot Client introuvable/);
+});
+
+const saved = (ui) => ui.calls.filter(c => c === 'saveSession').length;
+
+test('« C\'est fait » sans être connecté : la session existante n\'est pas remplacée', async () => {
+  const ui = await setup();
+  const done = ui.sessions.redoSession(ui.account);
+  await ui.reply('confirm');
+  await ui.reply('confirm');
+  await done;
+  assert.equal(saved(ui), 0);
+  assert.match(ui.toasts().at(-1), /^error: .*connecté à aucun compte/);
+});
+
+test('connecté à un autre compte de Savana : refus', async () => {
+  const ui = await setup({ known: 2, riot: { riotId: 'Autre#EUW' } });
+  const done = ui.sessions.redoSession(ui.account);
+  await ui.reply('confirm');
+  await ui.reply('confirm');
+  await done;
+  assert.equal(saved(ui), 0);
+  assert.match(ui.toasts().at(-1), /^error: .*Riot est connecté à Autre/);
+});
+
+test('compte connecté non reconnu : Savana montre les deux noms et demande', async () => {
+  for (const [action, count] of [['cancel', 0], ['confirm', 1]]) {
+    const ui = await setup({ known: null, riot: { riotId: 'NouveauNom#1234' } });
+    const done = ui.sessions.redoSession(ui.account);
+    await ui.reply('confirm');
+    await ui.reply('confirm');
+    const question = await ui.reply(action);
+    assert.match(question, /NouveauNom#1234/);
+    assert.match(question, /Zephyr#EUW/);
+    await done;
+    assert.equal(saved(ui), count);
+  }
+});
+
+test('le compte reconnu sous un nouveau pseudo est accepté sans question', async () => {
+  const ui = await setup({ known: 1, riot: { riotId: 'NouveauNom#1234' } });
+  await ui.sessions.redoSession(ui.account);
+  assert.equal(saved(ui), 1);
+});
+
+test('« Refaire toutes les sessions » : compte non reconnu jamais enregistré, et dit dans le bilan', async () => {
+  const ui = await setup({ known: null, riot: { riotId: 'Inconnu#1' } });
+  const done = ui.sessions.redoAllSessions();
+  await ui.reply('confirm');
+  await done;
+  assert.equal(saved(ui), 0);
+  assert.match(ui.toasts().at(-1), /^error: Terminé\. .*en échec : 2/);
+  assert.match(ui.toasts().at(-1), /Zephyr : Riot est connecté à Inconnu#1/);
 });

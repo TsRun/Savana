@@ -1,6 +1,6 @@
 import express from 'express';
 import db from '../models/database.js';
-import { getPuuidByRiotId, getRiotIdByPuuid } from '../utils/riotApi.js';
+import { getPuuidByRiotId } from '../utils/riotApi.js';
 import { syncPlayer, normalizeSmurfStats, RANKED_QUEUES } from '../utils/playerSync.js';
 import { registerSyncHandler, enqueueSync, isSyncDue, activeSyncIds, queuedSyncIds, currentSyncId } from '../utils/syncQueue.js';
 
@@ -333,39 +333,31 @@ router.patch('/:id/nickname', requireAuth, async (req, res) => {
   }
 });
 
+// L'API peut être occupée par une actualisation ou en attente : au-delà, on se contente du pseudo connu
+const IDENTIFY_TIMEOUT_MS = 6000;
+
 /**
- * POST /api/smurfs/sync-riot-id
- * Takes a PUUID (from lockfile), resolves current Riot ID, updates matching smurf
+ * POST /api/smurfs/identify
+ * Compte de Savana connecté au client Riot, à partir de ce que dit Riot lui-même. `id` null : inconnu.
+ * Le PUUID local ne suffit pas : l'API Riot chiffre les PUUID selon la clé, celui en base peut donc différer.
  */
-router.post('/sync-riot-id', requireAuth, async (req, res) => {
-  const { puuid } = req.body;
-  if (!puuid) return res.status(400).json({ error: 'puuid required' });
+router.post('/identify', requireAuth, async (req, res) => {
+  const { puuid, riotId } = req.body;
+  const smurfs = db.getUserSmurfs(req.session.user_id);
+  let match = puuid && smurfs.find(s => s.puuid === puuid);
 
-  try {
-    const currentRiotId = await getRiotIdByPuuid(puuid);
-    if (!currentRiotId) {
-      return res.json({ success: false, error: 'Could not resolve Riot ID' });
-    }
-
-    // Find matching smurf by PUUID
-    const smurfs = db.getUserSmurfs(req.session.user_id);
-    const match = smurfs.find(s => s.puuid === puuid);
-
-    if (match && currentRiotId !== match.pseudo) {
-      console.log(`[SYNC] Riot ID updated: ${match.pseudo} -> ${currentRiotId}`);
-      db.updateSmurfData(match.id, { pseudo: currentRiotId });
-      return res.json({ success: true, oldPseudo: match.pseudo, newPseudo: currentRiotId, smurfId: match.id });
-    }
-
-    // Maybe PUUID changed — try to find by old Riot ID
-    if (!match) {
-      return res.json({ success: false, error: 'No matching account found for this PUUID' });
-    }
-
-    return res.json({ success: true, pseudo: currentRiotId, unchanged: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+  if (!match && riotId?.includes('#')) {
+    // Le PUUID avant le pseudo : deux comptes ont pu échanger le leur depuis la dernière actualisation
+    const resolved = await Promise.race([
+      getPuuidByRiotId(...riotId.split('#'), { fresh: true }),
+      new Promise(resolve => setTimeout(resolve, IDENTIFY_TIMEOUT_MS, null))
+    ]);
+    match = (resolved && smurfs.find(s => s.puuid === resolved))
+      || smurfs.find(s => s.pseudo.trim().toLowerCase() === riotId.trim().toLowerCase());
   }
+
+  if (match && riotId && match.pseudo !== riotId) db.renameSmurf(match.id, riotId);
+  res.json({ id: match?.id ?? null });
 });
 
 export default router;

@@ -108,3 +108,9 @@
 - **Question** : « Actualiser » pouvait tourner sans fin, ou se relancer toutes les 5 minutes sur des joueurs à jour ou en échec.
 - **Choix** : l'actualisation automatique saute les comptes et les amis actualisés, ou essayés sans succès, depuis moins de 10 minutes. Une requête à Riot attend 15 secondes au plus. Si Riot ne répond pas ou limite encore les requêtes après une attente, Savana arrête de l'interroger au moins une minute et garde les données connues.
 - **Effets pour l'utilisateur** : le bouton « Actualiser » reprend toujours tout. Un compte pour lequel Riot n'a rien donné garde son ancienne date.
+
+## 2026-12-29 : jamais la session d'un autre compte
+
+- **Question** : une session pouvait être enregistrée sous le mauvais compte, ou remplacée alors que personne n'était connecté.
+- **Choix** : personne de connecté, ou un autre compte de Savana connecté : refus, la session existante reste. Compte que Savana ne reconnaît pas : elle montre le pseudo connecté et le compte visé, puis demande. Dans « Refaire toutes les sessions », elle ne l'enregistre pas et le dit dans le bilan.
+- **Pourquoi demander au lieu de refuser** : un pseudo changé depuis peu, sans clé Riot API valide, rend un compte légitime impossible à reconnaître.

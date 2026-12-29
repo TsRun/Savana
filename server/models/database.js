@@ -514,6 +514,12 @@ export function updateSmurfData(smurfId, data) {
   saveDatabase();
 }
 
+/** Nouveau Riot ID d'un compte, sans le compter comme une actualisation. */
+export function renameSmurf(smurfId, pseudo) {
+  db.run('UPDATE smurfs SET pseudo = ? WHERE id = ?', [pseudo, smurfId]);
+  saveDatabase();
+}
+
 /**
  * Supprime un smurf
  */
@@ -912,6 +918,7 @@ export default {
   addSmurf,
   getUserSmurfs,
   updateSmurfData,
+  renameSmurf,
   updateSmurfCredentials,
   updateSmurfPuuid,
   updateSmurfOrder,

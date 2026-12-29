@@ -6,7 +6,7 @@ const { exec } = require('child_process');
 const { promisify } = require('util');
 const { killProcesses, listProcesses, getAllPossibleRiotPaths, startRiot } = require('./riotTokens.cjs');
 const { createRiotLauncher } = require('./riotLaunch.cjs');
-const { readRiotLogin } = require('./riotLogin.cjs');
+const { readRiotLogin, readRiotAccount } = require('./riotLogin.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
 const { createNotes } = require('./notes.cjs');
 const { autoUpdater } = require('electron-updater');
@@ -324,6 +324,9 @@ ipcMain.handle('check-riot-login', async () => {
   return await checkRiotLogin();
 });
 
+// Avec le Riot ID, pour savoir à qui appartient la session
+ipcMain.handle('read-riot-account', () => readRiotAccount(RIOT_PATH.config));
+
 ipcMain.handle('wait-riot-login', async (event, { timeout = 60000 } = {}) => {
   const startTime = Date.now();
   while (Date.now() - startTime < timeout) {
@@ -449,6 +452,10 @@ ipcMain.handle('save-session', async (event, { filename }) => {
   try {
     if (!filename) throw new Error('Filename requis');
     console.log(`[Save] Saving session for: ${filename}`);
+
+    // Sans compte connecté, le fichier de Riot ne contient pas de session utilisable
+    const { state } = await checkRiotLogin();
+    if (state !== 'in') throw new Error(state === 'out' ? 'Riot n\'est connecté à aucun compte' : 'Riot est fermé ou ne répond pas');
 
     const possiblePaths = getAllPossibleRiotPaths();
     if (possiblePaths.length === 0) throw new Error('Aucune installation Riot trouvée');
