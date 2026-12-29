@@ -118,14 +118,19 @@ async function deleteAccount(account) {
   if (!ok) return;
   try {
     await request(`/smurfs/${account.id}`, { method: 'DELETE' });
-    if (desktop && account.SessionKey) {
-      await desktop.deleteSession(account.SessionKey);
-      await saveNote(account, '');
-    }
-    showToast('Compte supprimé', 'success');
   } catch (err) {
     showToast(`Compte non supprimé : ${err.message}`, 'error');
+    return fetchAccounts();
   }
+  // Le compte n'existe plus : ce qui reste sur le disque est dit à part
+  const left = [];
+  if (desktop && account.SessionKey) {
+    const session = await desktop.deleteSession(account.SessionKey).catch(err => ({ success: false, error: err.message }));
+    if (!session.success) left.push(`sa session (${session.error || 'erreur inconnue'})`);
+    await saveNote(account, '').catch(err => left.push(`sa note (${err.message})`));
+  }
+  if (left.length) showToast(`Compte supprimé, mais pas ${left.join(' ni ')}`, 'error');
+  else showToast('Compte supprimé', 'success');
   await fetchAccounts();
 }
 

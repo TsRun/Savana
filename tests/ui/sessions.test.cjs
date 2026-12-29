@@ -5,7 +5,7 @@ const { loadModules } = require('./helpers.cjs');
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
 /** Interface branchée sur un faux Electron. `calls` : ce qu'elle lui a demandé, dans l'ordre. */
-async function setup({ session = { success: true, opened: true }, open = { success: true, opened: true }, launch = { success: true }, riot = {}, known = 1 } = {}) {
+async function setup({ session = { success: true, opened: true }, open = { success: true, opened: true }, launch = { success: true }, riot = {}, known = 1, desktop = {} } = {}) {
   const calls = [];
   let loggedIn = !!riot.riotId;
   const login = () => ({ state: loggedIn ? 'in' : 'out', loggedIn, puuid: loggedIn ? 'local' : null, riotId: loggedIn ? riot.riotId || 'Zephyr#EUW' : null });
@@ -18,7 +18,8 @@ async function setup({ session = { success: true, opened: true }, open = { succe
     readRiotAccount: login,
     waitRiotLogin: () => new Promise(() => {}),
     saveSession: () => ({ success: true }),
-    getSavedSessions: () => [{ name: 'k1', savedAt: new Date().toISOString() }, { name: 'k2', savedAt: new Date().toISOString() }]
+    getSavedSessions: () => [{ name: 'k1', savedAt: new Date().toISOString() }, { name: 'k2', savedAt: new Date().toISOString() }],
+    ...desktop
   };
   // `known` : id du compte de Savana que le serveur reconnaît, null s'il n'en reconnaît aucun
   const replies = {
@@ -30,10 +31,10 @@ async function setup({ session = { success: true, opened: true }, open = { succe
   global.window = {
     location: { protocol: 'http:' },
     electronAPI: new Proxy({}, {
-      get: (_, name) => async (...args) => {
+      get: (_, name) => (name === 'notes' ? { getAll: async () => ({}), set: async () => (answers.setNote ? answers.setNote() : {}) } : async (...args) => {
         calls.push(name);
         return answers[name] ? answers[name](...args) : { success: true };
-      }
+      })
     })
   };
   global.fetch = async (url) => reply200(replies[Object.keys(replies).find(path => String(url).endsWith(path))] ?? {});
@@ -54,6 +55,7 @@ async function setup({ session = { success: true, opened: true }, open = { succe
   return {
     calls, dialog, reply,
     sessions: ui.useSessions(),
+    accounts: ui.useAccounts(),
     toasts: () => ui.useToasts().toasts.value.map(t => `${t.type}: ${t.message}`),
     signIn: () => { loggedIn = true; },
     account: { id: 1, Pseudo: 'Zephyr#EUW', PUUID: 'p1', SessionKey: 'k1', hasSession: true, sessionSavedAt: new Date().toISOString() }
@@ -170,4 +172,21 @@ test('« Refaire toutes les sessions » : compte non reconnu jamais enregistré,
   assert.equal(saved(ui), 0);
   assert.match(ui.toasts().at(-1), /^error: Terminé\. .*en échec : 2/);
   assert.match(ui.toasts().at(-1), /Zephyr : Riot est connecté à Inconnu#1/);
+});
+
+test('compte supprimé : ce qui n\'a pas pu être effacé du disque est dit', async () => {
+  const locked = () => ({ success: false, error: 'fichier utilisé' });
+  const broken = () => { throw new Error('disque plein'); };
+  for (const [desktop, expected] of [
+    [{}, /^success: Compte supprimé$/],
+    [{ deleteSession: locked }, /^error: Compte supprimé, mais pas sa session \(fichier utilisé\)$/],
+    [{ setNote: broken }, /^error: Compte supprimé, mais pas sa note \(disque plein\)$/],
+    [{ deleteSession: locked, setNote: broken }, /^error: Compte supprimé, mais pas sa session .* ni sa note/]
+  ]) {
+    const ui = await setup({ desktop });
+    const done = ui.accounts.deleteAccount(ui.account);
+    await ui.reply('confirm');
+    await done;
+    assert.match(ui.toasts().at(-1), expected);
+  }
 });
