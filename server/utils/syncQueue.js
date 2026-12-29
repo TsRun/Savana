@@ -6,6 +6,10 @@ const handlers = {};   // kind -> async (id) => void
 const queue = [];      // { kind, id }
 let current = null;    // élément en cours
 let processing = false;
+const attempts = new Map(); // `${kind}:${id}` -> fin du dernier essai, réussi ou non
+
+// Délai minimal entre deux actualisations automatiques d'un même joueur
+const COOLDOWN_MS = 10 * 60 * 1000;
 
 export function registerSyncHandler(kind, fn) {
   handlers[kind] = fn;
@@ -20,6 +24,24 @@ export function enqueueSync(kind, id) {
   if (same(current) || queue.some(same)) return;
   queue.push({ kind, id: numId });
   process();
+}
+
+/** Date SQLite (« 2026-12-29 10:00:00 », en UTC mais sans le dire) en millisecondes. */
+function sqliteTime(value) {
+  if (!value) return 0;
+  const text = String(value);
+  return Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.test(text) ? `${text.slice(0, 19).replace(' ', 'T')}Z` : text) || 0;
+}
+
+/** Faut-il actualiser ce joueur automatiquement ? Un échec récent compte aussi, sinon il serait retenté sans fin. */
+export function isSyncDue(kind, id, lastUpdated) {
+  const last = Math.max(sqliteTime(lastUpdated), attempts.get(`${kind}:${Number(id)}`) || 0);
+  return Date.now() - last > COOLDOWN_MS;
+}
+
+/** Permet de tout retenter tout de suite (nouvelle clé API). */
+export function forgetAttempts() {
+  attempts.clear();
 }
 
 export function queuedSyncIds(kind) {
@@ -48,6 +70,7 @@ async function process() {
     } catch (e) {
       console.error(`[SYNC] ${current.kind} ${current.id}:`, e);
     }
+    attempts.set(`${current.kind}:${current.id}`, Date.now());
     current = null;
   }
   processing = false;

@@ -19,10 +19,20 @@ const TIERS_ORDER = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 
 // 120s / 100 req = 1.2s per request to be essentially safe.
 // We'll use 1.25s to be safe.
 
+// Réglables pour les tests
+export const limits = {
+  intervalMs: 1250,        // entre deux requêtes, toutes confondues
+  requestTimeoutMs: 15000,
+  max429Retries: 1,        // attente du Retry-After (2 min au plus), puis nouvel essai
+  maxSilent: 2,            // requêtes de suite sans réponse avant de mettre l'API en pause
+  minPauseMs: 60000
+};
+const DEFAULT_RETRY_AFTER_S = 10;
+const MAX_RETRY_AFTER_S = 120;
+
 class RateLimiter {
-  constructor(intervalMs) {
+  constructor() {
     this.queue = [];
-    this.interval = intervalMs;
     this.isProcessing = false;
   }
 
@@ -47,37 +57,64 @@ class RateLimiter {
     }
 
     // Wait interval before next
-    await new Promise(r => setTimeout(r, this.interval));
+    await new Promise(r => setTimeout(r, limits.intervalMs));
 
     this.isProcessing = false;
     this.process();
   }
 }
 
-// 1.25s entre chaque requête globalement
-const limiter = new RateLimiter(1250);
+const limiter = new RateLimiter();
 
-// 429 : on attend le Retry-After puis on retente, dans le créneau du limiteur
-// (toute la file est en pause, la clé étant limitée globalement).
-const MAX_429_RETRIES = 3;
-const DEFAULT_RETRY_AFTER_S = 10;
-const MAX_RETRY_AFTER_S = 120;
+// Une requête sans réponse, ou une limite 429 qui dure, arrêterait toute la file. Au-delà de ces bornes,
+// l'API est mise en pause : les requêtes échouent aussitôt, la file se vide et les anciennes données restent.
+let pausedUntil = 0;
+let silentInARow = 0;
+
+function pauseApi(ms, reason) {
+  pausedUntil = Date.now() + Math.max(ms, limits.minPauseMs);
+  console.warn(`   [API] ${reason} : requêtes suspendues ${Math.round((pausedUntil - Date.now()) / 1000)}s`);
+}
+
+/** Oublie la pause (nouvelle clé API). */
+export function resetPause() {
+  pausedUntil = 0;
+  silentInARow = 0;
+}
+
+function checkPause() {
+  if (Date.now() < pausedUntil) throw new Error('API Riot en pause (limite atteinte ou aucune réponse)');
+}
 
 async function requestWithRetry(url, options) {
   for (let attempt = 0; ; attempt++) {
+    checkPause();
     try {
-      return await axios.get(url, { ...options, headers: getHeaders() });
+      // `signal` borne toute la requête, connexion comprise ; `timeout` d'axios n'en couvre qu'une partie
+      const response = await axios.get(url, { ...options, headers: getHeaders(), signal: AbortSignal.timeout(limits.requestTimeoutMs) });
+      silentInARow = 0;
+      return response;
     } catch (err) {
-      if (err.response?.status !== 429 || attempt >= MAX_429_RETRIES) throw err;
+      if (!err.response) {
+        if (++silentInARow >= limits.maxSilent) pauseApi(0, 'Riot ne répond pas');
+        throw err;
+      }
+      silentInARow = 0;
+      if (err.response.status !== 429) throw err;
       const header = Number(err.response.headers?.['retry-after']);
-      const waitS = Math.min(Number.isFinite(header) && header > 0 ? header : DEFAULT_RETRY_AFTER_S, MAX_RETRY_AFTER_S);
-      console.warn(`   [API] 429 rate limit, nouvel essai dans ${waitS}s (${attempt + 1}/${MAX_429_RETRIES})`);
+      const waitS = Number.isFinite(header) && header > 0 ? header : DEFAULT_RETRY_AFTER_S;
+      if (attempt >= limits.max429Retries || waitS > MAX_RETRY_AFTER_S) {
+        pauseApi(waitS * 1000, 'limite 429 persistante');
+        throw err;
+      }
+      console.warn(`   [API] 429 rate limit, nouvel essai dans ${waitS}s`);
       await new Promise(r => setTimeout(r, waitS * 1000));
     }
   }
 }
 
 async function safeRequest(url, options = {}) {
+  checkPause(); // sans attendre un créneau du limiteur
   return limiter.add(() => requestWithRetry(url, options));
 }
 
@@ -160,13 +197,14 @@ export async function getMatchIds(puuid, queueKey, count = RECENT_MATCH_COUNT) {
   }
 }
 
+/** Détails d'une partie, {} si Riot ne la connaît pas, null si la requête a échoué. */
 export async function getMatchDetails(matchId) {
   try {
     const url = `https://${ROUTING_VALUE}.api.riotgames.com/lol/match/v5/matches/${matchId}`;
     const response = await safeRequest(url);
     return response.data;
   } catch (err) {
-    return null;
+    return err.response?.status === 404 ? {} : null;
   }
 }
 

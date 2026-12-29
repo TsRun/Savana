@@ -58,6 +58,10 @@ export function mergeRank(fresh, previous) {
   return previous?.tier ? previous : (fresh || null);
 }
 
+// Parties sans données pour un joueur (inconnues de Riot, ou joueur absent) : inutile de les redemander
+// à chaque actualisation. Oublié au redémarrage.
+const unusableMatches = new Set();
+
 /**
  * Stats des dernières parties d'une queue. Seules les parties absentes du cache sont
  * téléchargées. Lève une erreur si l'API échoue : l'appelant garde alors les stats
@@ -67,19 +71,21 @@ async function syncQueueStats(puuid, queueKey) {
   const ids = await getMatchIds(puuid, queueKey);
   const cached = db.getCachedMatchRows(puuid, ids);
   const known = new Set(cached.map(r => r.match_id));
-  const missing = ids.filter(id => !known.has(id));
+  const missing = ids.filter(id => !known.has(id) && !unusableMatches.has(`${puuid}:${id}`));
 
   const fresh = [];
+  let failed = 0;
   for (const id of missing) {
     const match = await getMatchDetails(id);
     const row = match && extractMatchRow(match, puuid, id);
     if (row) fresh.push(row);
+    else if (match) unusableMatches.add(`${puuid}:${id}`);
+    else failed++;
   }
 
   // Les parties chargées sont gardées même en cas d'échec partiel : rien n'est retéléchargé
   db.saveRecentMatches(puuid, QUEUE_IDS[queueKey], ids, fresh);
 
-  const failed = missing.length - fresh.length;
   if (failed * 2 > ids.length) {
     throw new Error(`Détails de match indisponibles (${failed}/${ids.length} en échec)`);
   }
@@ -95,6 +101,7 @@ async function syncQueueStats(puuid, queueKey) {
  * - puuid peut différer de celui donné (PUUID corrigé via le Riot ID) ;
  * - riotId / level valent null en cas d'échec ;
  * - une queue absente de `stats` = échec API, les stats précédentes doivent être gardées.
+ * Lève une erreur si Riot n'a rien donné du tout : le joueur ne doit pas passer pour actualisé.
  */
 export async function syncPlayer({ puuid, riotId, withLevel = true }) {
   const [gameName, tagLine] = (riotId || '').includes('#') ? riotId.split('#') : [null, null];
@@ -123,6 +130,9 @@ export async function syncPlayer({ puuid, riotId, withLevel = true }) {
       console.error(`   [KEEP] Stats ${q} non mises à jour : ${e.message}`);
     }
   }
+
+  const received = currentRiotId || level || RANKED_QUEUES.some(q => rank[q].tier || q in stats);
+  if (!received) throw new Error('Riot n\'a renvoyé aucune donnée');
 
   return { puuid: currentPuuid, riotId: currentRiotId, level, rank, stats };
 }

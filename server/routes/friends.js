@@ -2,7 +2,7 @@ import express from 'express';
 import db from '../models/database.js';
 import { getPuuidByRiotId } from '../utils/riotApi.js';
 import { syncPlayer, normalizeFriendStats, mergeRank } from '../utils/playerSync.js';
-import { registerSyncHandler, enqueueSync, activeSyncIds } from '../utils/syncQueue.js';
+import { registerSyncHandler, enqueueSync, isSyncDue, activeSyncIds } from '../utils/syncQueue.js';
 
 const router = express.Router();
 
@@ -64,6 +64,7 @@ router.delete('/:id', requireAuth, (req, res) => {
 /**
  * POST /api/friends/:id/refresh
  * Les deux queues sont toujours calculées : la queue éventuellement envoyée est ignorée.
+ * `auto` : actualisation automatique, sans effet sur un ami actualisé il y a peu.
  */
 router.post('/:id/refresh', requireAuth, (req, res) => {
     const friendId = Number(req.params.id);
@@ -71,7 +72,7 @@ router.post('/:id/refresh', requireAuth, (req, res) => {
     const friend = db.getUserFriends(req.session.user_id).find(f => f.id === friendId);
     if (!friend) return res.status(404).json({ error: 'Ami non trouvé' });
 
-    enqueueSync('friend', friendId);
+    if (!req.body?.auto || isSyncDue('friend', friendId, friend.last_updated)) enqueueSync('friend', friendId);
     res.json({ status: 'Refresh queued' });
 });
 

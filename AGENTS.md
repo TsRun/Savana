@@ -29,7 +29,7 @@ npm run release          # Build the Windows installer and publish it to GitHub 
 node server/scripts/cleanup_ranks.js   # Wipe all local rank data
 ```
 
-- **Test**: `npm test` (`node --test`, covers `electron/lolSettings` against a fake LoL client, `electron/notes.cjs`, the Riot launch against fake processes, and the composables bundled with esbuild).
+- **Test**: `npm test` (`node --test`, covers `electron/lolSettings` against a fake LoL client, `electron/notes.cjs`, the Riot launch against fake processes, the sync against a fake Riot API, and the composables bundled with esbuild).
 - **Lint, typecheck**: none configured.
 - **Migrate**: no command. Migrations run in `initDb()` when the backend starts. The `init-db`, `check-db` and `migrate-db` npm scripts point to files that no longer exist.
 - **Push to `master`**: no CI workflow, but it redeploys the landing page (Vercel) and GitHub Pages (served from `docs/`, so everything in that folder is public).
@@ -49,6 +49,7 @@ Three processes work together:
 - Frontend calls `/api/*` endpoints
 - Backend queries Riot API (rate-limited at 1.25s/request in `server/utils/riotApi.js`) and persists to SQLite
 - Account and friend syncs share one FIFO queue (`server/utils/syncQueue.js`, state exposed by `GET /api/smurfs/refresh-status` and `/api/friends/refresh-status`). `server/utils/playerSync.js` fetches rank (league-v4, season W/L), level, current Riot ID and, separately for SoloQ (420) and Flex (440), KDA/role/champions over the last 20 games. Other modes (ARAM, Arena, normals) are never fetched
+- A refresh always ends: every Riot call has a time limit, and `riotApi.js` pauses all calls after repeated silence or a lasting 429 (`limits`). Automatic refreshes skip players updated or tried less than 10 minutes ago (`isSyncDue`). SQLite dates are UTC without saying so: never pass them to `new Date()` as is
 - Match details are cached in `match_cache` (one row per match and tracked player, stats fields only): a refresh only downloads new games, and rows leaving the last 20 or belonging to deleted players are pruned
 - Riot Client sessions are YAML files saved to `{userData}/sessions/{session_key}/RiotGamesPrivateSettings.yaml.enc`, encrypted with Electron `safeStorage` (DPAPI). `session_key` is a random per-account key in the DB (never the pseudo, never the id: dev and prod share the sessions folder but not the DB). Legacy pseudo-named folders are migrated by `migrate-sessions` (packaged app only)
 - `GET /api/smurfs` never returns passwords (`HasPassword` flag only); credentials are fetched per account via `GET /api/smurfs/:id/credentials`

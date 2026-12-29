@@ -1,6 +1,8 @@
 import express from 'express';
 import axios from 'axios';
 import { config, getRiotApiKey, setRiotApiKey, normalizeRiotKey } from '../config.js';
+import { resetPause } from '../utils/riotApi.js';
+import { forgetAttempts } from '../utils/syncQueue.js';
 
 const router = express.Router();
 
@@ -52,6 +54,8 @@ router.put('/riot-key', requireAuth, async (req, res) => {
 
   try {
     setRiotApiKey(key);
+    resetPause();
+    forgetAttempts();
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ error: e.message });

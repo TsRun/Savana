@@ -2,12 +2,9 @@ import express from 'express';
 import db from '../models/database.js';
 import { getPuuidByRiotId, getRiotIdByPuuid } from '../utils/riotApi.js';
 import { syncPlayer, normalizeSmurfStats, RANKED_QUEUES } from '../utils/playerSync.js';
-import { registerSyncHandler, enqueueSync, activeSyncIds, queuedSyncIds, currentSyncId } from '../utils/syncQueue.js';
+import { registerSyncHandler, enqueueSync, isSyncDue, activeSyncIds, queuedSyncIds, currentSyncId } from '../utils/syncQueue.js';
 
 const router = express.Router();
-
-// Cache pour les refreshs (10 minutes minimum)
-const REFRESH_COOLDOWN = 10 * 60 * 1000;
 
 function requireAuth(req, res, next) {
   if (!req.session.user_id) {
@@ -261,10 +258,9 @@ export async function refreshSmurfs(req, res) {
   // Mettre tous les comptes en file de synchronisation
   const smurfs = db.getUserSmurfs(userId);
   let queuedCount = 0;
-  const now = Date.now();
 
   for (const s of smurfs) {
-    if (force || !s.last_updated || (now - new Date(s.last_updated).getTime() > REFRESH_COOLDOWN)) {
+    if (force || isSyncDue('smurf', s.id, s.last_updated)) {
       enqueueSync('smurf', s.id);
       queuedCount++;
     }

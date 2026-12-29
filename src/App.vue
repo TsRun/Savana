@@ -78,8 +78,8 @@ async function start() {
   if (!tourSeen) setTimeout(() => { touring.value = true; }, TOUR_DELAY_MS);
   clearInterval(autoRefresh);
   autoRefresh = setInterval(() => {
-    if (!hasKey) return;
-    if (view.value === 'friends') refreshFriends(undefined, { quiet: true });
+    if (!hasKey || isRefreshing.value) return;
+    if (view.value === 'friends') refreshFriends(undefined, { quiet: true, auto: true });
     else refreshAccounts();
   }, AUTO_REFRESH_MS);
   if (hasKey) refreshAccounts();

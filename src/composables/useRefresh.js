@@ -6,7 +6,7 @@ import { useFriends } from './useFriends';
 import { QUEUES } from '../utils/riot';
 import { plural } from '../utils/dates';
 
-const { request } = useApi();
+const { TIMEOUT_MS, request } = useApi();
 const { showToast } = useToasts();
 const { accounts, queue, fetchAccounts } = useAccounts();
 const { friends, fetchFriends } = useFriends();
@@ -16,10 +16,12 @@ const { friends, fetchFriends } = useFriends();
 // au lieu de deviner une durée, et recharge les listes dès que cet état change.
 const POLL_MS = 2500;
 const MAX_MS = 15 * 60 * 1000;
+const MAX_SILENT = 12; // lectures de suite sans réponse avant de considérer le backend arrêté
 const activeAccounts = ref(new Set());
 const activeFriends = ref(new Set());
 const waiters = new Set();
 let polling = false;
+let silent = 0;
 
 const sameIds = (a, b) => a.size === b.size && [...a].every(id => b.has(id));
 
@@ -32,12 +34,20 @@ const readActive = async (path, pick) => {
   }
 };
 
+// Une actualisation qu'on ne suit plus ne doit pas laisser l'indicateur allumé
+const forgetActive = () => {
+  activeAccounts.value = new Set();
+  activeFriends.value = new Set();
+};
+
 const pollOnce = async () => {
   const startedAt = Date.now();
   const [accountIds, friendIds] = await Promise.all([
     readActive('/smurfs/refresh-status', d => [...(d.queued || []), ...(d.current != null ? [d.current] : [])]),
     readActive('/friends/refresh-status', d => d.refreshing || [])
   ]);
+  silent = accountIds || friendIds ? 0 : silent + 1;
+  if (silent >= MAX_SILENT) forgetActive();
   if (accountIds && !sameIds(accountIds, activeAccounts.value)) {
     activeAccounts.value = accountIds;
     await fetchAccounts();
@@ -70,6 +80,7 @@ const runPoll = async () => {
       await new Promise(resolve => setTimeout(resolve, POLL_MS));
     }
   } finally {
+    forgetActive();
     polling = false;
   }
 };
@@ -94,7 +105,7 @@ async function refreshAccounts(force = false) {
   refreshing.value = true;
   const dates = new Map(accounts.value.map(a => [a.id, a.last_updated]));
   try {
-    await request('/refresh', { method: 'POST', body: { queue: queue.value, force } });
+    await request('/refresh', { method: 'POST', timeout: TIMEOUT_MS, body: { queue: queue.value, force } });
     if (alreadyTracking) return;
     const { timedOut } = await waitUntilDone(() => activeAccounts.value.size > 0);
     await fetchAccounts();
@@ -118,7 +129,7 @@ async function refreshMissingAccounts() {
   const missing = accounts.value.filter(a => a.StatsState === 'pending').map(a => a.id);
   if (!missing.length) return;
   showToast(`Calcul des statistiques ${QUEUES[wanted]} de ${plural(missing.length, 'compte')}`, 'info');
-  await Promise.all(missing.map(id => request(`/smurfs/${id}/refresh`, { method: 'POST', body: { queue: wanted } }).catch(() => {})));
+  await Promise.all(missing.map(id => request(`/smurfs/${id}/refresh`, { method: 'POST', timeout: TIMEOUT_MS, body: { queue: wanted } }).catch(() => {})));
   const { timedOut } = await waitUntilDone(anyActive(activeAccounts, missing));
   await fetchAccounts();
   if (!timedOut && queue.value === wanted && !accounts.value.some(a => a.StatsState === 'pending')) {
@@ -128,11 +139,11 @@ async function refreshMissingAccounts() {
 
 // === AMIS ===
 
-/** Actualise des amis (tous par défaut) pour la file affichée. quiet : succès non annoncé. */
-async function refreshFriends(ids = friends.value.map(f => f.id), { quiet = false } = {}) {
+/** Actualise des amis (tous par défaut) pour la file affichée. quiet : succès non annoncé. auto : saute les amis actualisés il y a peu. */
+async function refreshFriends(ids = friends.value.map(f => f.id), { quiet = false, auto = false } = {}) {
   if (!ids.length) return;
   const results = await Promise.allSettled(ids.map(id =>
-    request(`/friends/${id}/refresh`, { method: 'POST', body: { queue: queue.value } })));
+    request(`/friends/${id}/refresh`, { method: 'POST', timeout: TIMEOUT_MS, body: { queue: queue.value, auto } })));
   const failed = results.filter(r => r.status === 'rejected');
   const { timedOut } = await waitUntilDone(anyActive(activeFriends, ids));
   await fetchFriends({ silent: true });
