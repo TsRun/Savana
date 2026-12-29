@@ -1,14 +1,15 @@
-const { app, BrowserWindow, ipcMain, Menu, safeStorage, globalShortcut } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { exec } = require('child_process');
+const { exec, fork } = require('child_process');
 const { promisify } = require('util');
 const { killProcesses, listProcesses, getAllPossibleRiotPaths, startRiot } = require('./riotTokens.cjs');
 const { createRiotLauncher } = require('./riotLaunch.cjs');
 const { readRiotLogin, readRiotAccount } = require('./riotLogin.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
 const { createNotes } = require('./notes.cjs');
+const { createBackend } = require('./backend.cjs');
 const { holdSingleInstance } = require('./singleInstance.cjs');
 const { autoUpdater } = require('electron-updater');
 
@@ -16,7 +17,6 @@ const execAsync = promisify(exec);
 
 let backendPort = null;
 let mainWindow;
-let serverProcess;
 let lolSettings;
 
 const alone = holdSingleInstance(app, () => mainWindow);
@@ -99,7 +99,7 @@ function createWindow() {
 
   // Démarrer le serveur backend
   if (!process.env.SKIP_BACKEND_SERVER) {
-    if (!serverProcess) startBackendServer();
+    if (!backend.isRunning()) backend.start();
   }
 
   const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -132,7 +132,7 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
     setCopyShortcuts(false);
-    stopBackendServer();
+    backend.stop();
   });
 }
 
@@ -174,66 +174,43 @@ function resolveDbKey() {
   }
 }
 
-function startBackendServer() {
+function launchBackend(extraEnv) {
   const isDev = !app.isPackaged;
-  console.log('[Backend] Mode:', isDev ? 'Development' : 'Production (Fork)');
-
   // En Dev: server/server.js ; En Prod: resources/backend/server.mjs (bundlé)
   const serverPath = isDev
     ? path.join(__dirname, '../server/server.js')
     : path.join(process.resourcesPath, 'backend', 'server.mjs');
-
   console.log('[Backend] Script:', serverPath);
 
-  try {
-    const env = { ...process.env, ELECTRON_MODE: 'true', USER_DATA_PATH: app.getPath('userData') };
-    const dbKey = resolveDbKey();
-    if (dbKey) env.SAVANA_DB_KEY = dbKey;
+  const env = { ...process.env, ...extraEnv, ELECTRON_MODE: 'true', USER_DATA_PATH: app.getPath('userData') };
+  const dbKey = resolveDbKey();
+  if (dbKey) env.SAVANA_DB_KEY = dbKey;
 
-    serverProcess = require('child_process').fork(serverPath, [], {
-      env,
-      cwd: isDev ? path.join(__dirname, '..') : path.join(process.resourcesPath, 'backend'),
-      stdio: ['pipe', 'pipe', 'pipe', 'ipc'] // IPC pour process.msg
-    });
-
-    serverProcess.on('message', (msg) => {
-      if (msg && msg.type === 'PORT') {
-        backendPort = msg.port;
-        console.log('[Backend] Port received via IPC:', backendPort);
-
-        // UNIFIED SERVER TRIGGER
-        // Dès qu'on a le port, on charge l'interface servie par le backend
-        if (mainWindow && !isDev) {
-          console.log('[Main] Loading URL via IPC trigger:', `http://localhost:${backendPort}`);
-          mainWindow.loadURL(`http://localhost:${backendPort}`);
-        }
-      }
-    });
-
-    if (serverProcess.stdout) {
-      serverProcess.stdout.on('data', (data) => console.log('[Backend]', data.toString()));
-    }
-    if (serverProcess.stderr) {
-      serverProcess.stderr.on('data', (data) => console.error('[Backend ERROR]', data.toString()));
-    }
-
-    serverProcess.on('error', (err) => {
-      console.error('[Backend] FAILED TO START:', err);
-    });
-
-    console.log('[Backend] Process started, PID:', serverProcess.pid);
-  } catch (e) {
-    console.error('[Backend] Exception launching backend:', e);
-  }
+  const child = fork(serverPath, [], {
+    env,
+    cwd: isDev ? path.join(__dirname, '..') : path.join(process.resourcesPath, 'backend'),
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'] // IPC : port ou erreur de démarrage
+  });
+  child.stdout.on('data', (data) => console.log('[Backend]', data.toString()));
+  child.stderr.on('data', (data) => console.error('[Backend ERROR]', data.toString()));
+  return child;
 }
 
-function stopBackendServer() {
-  if (serverProcess) {
-    serverProcess.kill();
-    serverProcess = null;
-    console.log('[Backend] Serveur backend arrete');
-  }
-}
+const backend = createBackend({
+  launch: launchBackend,
+  onPort: (port) => {
+    backendPort = port;
+    // L'interface est servie par le backend : elle se charge dès que le port est connu
+    if (mainWindow && app.isPackaged) mainWindow.loadURL(`http://localhost:${port}`);
+  },
+  ask: async ({ title, message, buttons }) => {
+    const { response } = await dialog.showMessageBox({
+      type: 'error', title: 'Savana', message: title, detail: message, buttons, defaultId: 0, cancelId: buttons.length - 1, noLink: true
+    });
+    return buttons[response];
+  },
+  quit: () => app.quit()
+});
 
 // =====================================================
 // WINDOW CONTROLS
@@ -842,7 +819,7 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   lolSettings?.stop();
-  stopBackendServer();
+  backend.stop();
 });
 
 app.on('will-quit', () => {

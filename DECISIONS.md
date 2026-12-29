@@ -119,3 +119,9 @@
 
 - **Question** : lancée deux fois, chaque fenêtre gardait sa copie de la base, et la dernière à écrire effaçait les changements de l'autre.
 - **Choix** : un second lancement ramène la fenêtre déjà ouverte au premier plan. La version de développement, qui a sa propre base, peut tourner à côté.
+
+## 2026-12-29 : une copie de la dernière base valide
+
+- **Question** : un fichier de base vide était pris pour une première utilisation (comptes perdus sans message), et un fichier abîmé empêchait Savana de s'ouvrir, sans explication.
+- **Choix** : à chaque lancement, Savana vérifie la base puis en garde une seule copie, `smurfs.db.bak`. Une base sans compte ne remplace jamais cette copie. Si la base est illisible, Savana le dit et propose de reprendre la copie, sans rien changer avant l'accord. Le fichier abîmé est mis de côté, pas effacé.
+- **Effets pour l'utilisateur** : au pire, il perd les changements faits depuis le dernier lancement.

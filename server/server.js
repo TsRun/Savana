@@ -135,7 +135,12 @@ async function startServer() {
 // Démarrer le serveur
 const serverPromise = startServer();
 let server = null;
-serverPromise.then(s => { server = s; });
+serverPromise.then(s => { server = s; }, (err) => {
+  console.error('[SERVER] Démarrage impossible:', err.message);
+  if (!process.send) process.exit(1);
+  // Electron montre l'erreur à l'utilisateur
+  process.send({ type: 'START_ERROR', message: err.message, canRestore: !!err.canRestore }, () => process.exit(1));
+});
 
 // Graceful Shutdown
 let isShuttingDown = false;

@@ -1,8 +1,8 @@
 import initSqlJs from 'sql.js';
 import crypto from 'crypto';
 import fs from 'fs';
-import path from 'path';
 import { config } from '../config.js';
+import { openDatabase, writeFlushed } from './dbFile.js';
 import { encrypt, decrypt, isEncrypted, encryptWithPassword, decryptWithPassword } from '../utils/crypto.js';
 
 let db = null;
@@ -27,12 +27,12 @@ function saveDatabase() {
   // pendant l'écriture ne laisse jamais un smurfs.db tronqué.
   const tmpPath = config.dbPath + '.tmp';
   try {
-    fs.writeFileSync(tmpPath, buffer);
+    writeFlushed(tmpPath, buffer);
     fs.renameSync(tmpPath, config.dbPath);
   } catch (err) {
     // Windows : le renommage échoue si un autre processus (antivirus) tient le fichier
     console.warn('[DB] Écriture atomique impossible, écriture directe:', err.message);
-    fs.writeFileSync(config.dbPath, buffer);
+    writeFlushed(config.dbPath, buffer);
     try { fs.rmSync(tmpPath, { force: true }); } catch (e) { }
   }
 }
@@ -45,13 +45,7 @@ async function initConnection() {
 
   SQL = await initSqlJs();
 
-  // Charger la base de données existante ou en créer une nouvelle
-  if (fs.existsSync(config.dbPath)) {
-    const buffer = fs.readFileSync(config.dbPath);
-    db = new SQL.Database(buffer);
-  } else {
-    db = new SQL.Database();
-  }
+  db = openDatabase(SQL, config.dbPath, { restore: process.env.SAVANA_RESTORE_DB === '1' });
 
   // Activer les clés étrangères
   db.run('PRAGMA foreign_keys = ON');
