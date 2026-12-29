@@ -1,125 +1,105 @@
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
-// Statut du moteur (electron/lolSettings/engine.cjs) -> texte de la barre latérale
-const STATUS_TEXT = {
-  idle: 'Aucun compte modèle',
-  'lol-not-found': 'League of Legends introuvable',
-  'lol-closed': 'En attente de LoL',
-  'unknown-account': 'Compte absent de Savana, non modifié',
-  'no-profile': 'Connecte le compte modèle à LoL',
-  waiting: 'En attente du client LoL',
-  applying: 'Application des réglages',
-  synced: 'Réglages du modèle appliqués',
-  excluded: 'Compte exclu, non modifié',
-  'model-connected': 'Compte modèle connecté',
-  'read-only': 'Fichier de réglages en lecture seule',
-  error: 'Réglages non appliqués'
-};
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
 
 /**
- * Synchronisation des réglages LoL depuis un compte modèle.
+ * Réglages LoL à la demande : enregistrer, appliquer, remettre. Rien n'est écrit dans LoL
+ * sans appel à apply() ou putBack(). Moteur : electron/lolSettings/engine.cjs.
  * @param {object} deps
  * @param {import('vue').Ref<Array>} deps.smurfs
- * @param {(options: object) => Promise<{action: string}>} deps.showConfirm
- * @param {(message: string, type?: string) => void} deps.showToast
  */
-export function useLolSettings({ smurfs, showConfirm, showToast }) {
+export function useLolSettings({ smurfs }) {
   const api = window.electronAPI?.lolSettings;
   const state = ref(null);
+  const feedback = ref(null);       // { tone: 'success' | 'warning' | 'error', text }
+  const historyKey = ref('');       // compte dont on regarde les anciens réglages
+  const history = ref([]);
 
-  const nameOf = (key) => smurfs.value.find(s => s.SessionKey === key)?.Pseudo || 'ce compte';
+  const accounts = computed(() => smurfs.value
+    .filter(s => s.SessionKey)
+    .map(s => ({ key: s.SessionKey, puuid: s.PUUID, riotId: s.Pseudo })));
+  const nameOf = (key) => accounts.value.find(a => a.key === key)?.riotId || '';
+
+  const connected = computed(() => state.value?.connected || null);
+  const busy = computed(() => state.value?.busy || null);
+  const mine = computed(() => state.value?.mine || null);
+  const readOnlyFile = computed(() => state.value?.readOnlyFile || null);
+  const saveBlocked = computed(() => state.value?.blocked.save ?? null);
+  const applyBlocked = computed(() => state.value?.blocked.apply ?? null);
+  /** Pourquoi on ne peut rien remettre sur le compte affiché, ou null. */
+  const putBackBlocked = computed(() => {
+    if (connected.value?.key !== historyKey.value) return `Connecte ${nameOf(historyKey.value)} à LoL pour remettre ses réglages.`;
+    return state.value?.blocked.putBack ?? null;
+  });
 
   const call = async (method, ...args) => {
     const res = await api[method](...args);
-    if (res.success) state.value = res.state;
-    else showToast(res.error, 'error');
-    return res.success;
+    state.value = res.state;
+    if (!res.success) throw new Error(res.error);
+    return res.result;
   };
 
-  /** Bloc « Réglages LoL » de la barre latérale. null hors application de bureau. */
-  const sidebarStatus = computed(() => {
-    if (!state.value) return null;
-    const { status, modelKey, readOnlyFile } = state.value;
-    const problem = !!readOnlyFile || status === 'error' || status === 'lol-not-found';
-    return {
-      text: readOnlyFile ? STATUS_TEXT['read-only'] : STATUS_TEXT[status],
-      hint: readOnlyFile
-        ? `LoL ne peut rien enregistrer tant que ce fichier est en lecture seule : ${readOnlyFile}. Clic droit, Propriétés, décocher « Lecture seule ».`
-        : modelKey
-          ? `Compte modèle : ${nameOf(modelKey)}`
-          : 'Clique sur une carte, puis « Prendre comme modèle » : ses réglages LoL seront appliqués à tes autres comptes.',
-      tone: problem ? 'warning' : ['synced', 'model-connected'].includes(status) ? 'success' : 'neutral'
-    };
-  });
-
-  /** Ce qu'une carte de compte doit afficher, ou null hors application de bureau. */
-  const cardSettings = (smurf) => {
-    const key = smurf?.SessionKey;
-    if (!state.value || !key) return null;
-    const account = state.value.accounts[key] || {};
-    return {
-      isModel: state.value.modelKey === key,
-      hasModel: !!state.value.modelKey,
-      profileReady: !!state.value.profileSavedAt,
-      excluded: !!account.excluded,
-      restorePending: !!account.restorePending,
-      hasOriginal: !!account.hasOriginal,
-      last: account.last || null
-    };
+  const loadHistory = async () => {
+    const key = historyKey.value;
+    const entries = key ? await call('history', key).catch(() => []) : [];
+    if (key === historyKey.value) history.value = entries;
   };
 
-  const setModel = async (smurf) => {
-    const { action } = await showConfirm({
-      title: 'Compte modèle',
-      message: `Les réglages LoL de ${smurf.Pseudo} (raccourcis, interface, caméra, souris, son) seront appliqués à tes autres comptes à chaque connexion.\n\nLeurs réglages actuels sont sauvegardés avant la première application. Pour protéger un compte, exclus-le depuis sa carte.`,
-      confirmText: 'Prendre comme modèle',
-      type: 'info'
-    });
-    if (action === 'confirm' && await call('setModel', smurf.SessionKey) && !state.value.profileSavedAt) {
-      showToast('Connecte ce compte à LoL pour lire ses réglages', 'info');
+  /** Lance une action et garde son résultat affiché jusqu'à la suivante. */
+  const run = async (describe, failure, method, ...args) => {
+    feedback.value = null;
+    try {
+      feedback.value = describe(await call(method, ...args) || {});
+    } catch (err) {
+      feedback.value = { tone: 'error', text: `${failure} : ${err.message}` };
     }
+    await loadHistory();
   };
 
-  const restore = async (smurf) => {
-    const { action } = await showConfirm({
-      title: "Réglages d'origine",
-      message: `${smurf.Pseudo} retrouvera ses réglages LoL d'avant la première synchronisation, puis sera exclu.\n\nSi ce compte n'est pas connecté à LoL, ce sera fait à sa prochaine connexion.`,
-      confirmText: 'Restaurer',
-      type: 'warning'
-    });
-    if (action === 'confirm') await call('restore', smurf.SessionKey);
+  const written = (done) => ({ type, riotId, count, refused }) => {
+    if (type === 'identical') return { tone: 'success', text: `${riotId} a déjà ces réglages, rien à changer.` };
+    const text = `${done} ${riotId} (${plural(count, 'réglage')}).`;
+    return refused
+      ? { tone: 'warning', text: `${text} LoL en a refusé ${refused}.` }
+      : { tone: 'success', text };
   };
 
-  const onAction = (action, smurf) => {
-    if (action === 'set-model') return setModel(smurf);
-    if (action === 'unset-model') return call('setModel', null);
-    if (action === 'restore') return restore(smurf);
-    return call('setExcluded', smurf.SessionKey, action === 'exclude');
-  };
-
-  const onNotice = ({ type, key, refused }) => {
-    const name = nameOf(key);
-    if (type === 'profile-saved') showToast(`Réglages LoL de ${name} enregistrés comme modèle`, 'success');
-    if (type === 'synced' || type === 'restored') {
-      const done = type === 'synced' ? `Réglages LoL appliqués à ${name}` : `Réglages d'origine rendus à ${name}`;
-      showToast(refused ? `${done}, sauf ${refused} refusé(s) par LoL` : done, refused ? 'warning' : 'success');
-    }
-    if (type === 'backup-failed') showToast(`Sauvegarde impossible : réglages LoL de ${name} non modifiés`, 'error');
-    if (type === 'failed') showToast(`Réglages LoL non appliqués à ${name}`, 'error');
-  };
+  const save = () => run(
+    ({ type, riotId }) => ({
+      tone: 'success',
+      text: type === 'unchanged' ? 'Ces réglages sont déjà enregistrés.' : `Réglages de ${riotId} enregistrés.`
+    }),
+    'Réglages non enregistrés', 'save'
+  );
+  const apply = () => run(written('Réglages appliqués à'), 'Réglages non appliqués', 'apply');
+  const putBack = (id) => run(written('Anciens réglages remis sur'), 'Réglages non remis', 'putBack', historyKey.value, id);
+  const useVersion = (savedAt) => run(
+    () => ({ tone: 'success', text: 'Version reprise comme « Mes réglages ». Rien n\'a été écrit dans LoL.' }),
+    'Version non reprise', 'useVersion', savedAt
+  );
 
   if (api) {
     api.onState((next) => { state.value = next; });
-    api.onNotice(onNotice);
     call('getState');
-    // Le moteur ne touche qu'aux comptes de cette liste
-    watch(
-      () => JSON.stringify(smurfs.value.map(s => ({ key: s.SessionKey, puuid: s.PUUID, riotId: s.Pseudo }))),
-      (accounts) => call('setAccounts', JSON.parse(accounts))
-    );
+    watch(() => JSON.stringify(accounts.value), async (list) => {
+      await call('setAccounts', JSON.parse(list)).catch(err => console.error('[LolSettings]', err.message));
+      if (!nameOf(historyKey.value)) historyKey.value = connected.value?.key || accounts.value[0]?.key || '';
+      loadHistory();
+    });
+    // L'historique affiché suit le compte qui vient de se connecter
+    watch(() => connected.value?.key, (key) => {
+      if (key) feedback.value = null; // le résultat affiché parlait du compte précédent
+      if (key && key !== historyKey.value) historyKey.value = key;
+      else if (key) loadHistory();
+    });
+    watch(historyKey, loadHistory);
   }
 
-  const forget = (key) => (api && key ? call('forget', key) : undefined);
-
-  return { sidebarStatus, cardSettings, onAction, forget };
+  return reactive({
+    available: !!api,
+    accounts, connected, busy, mine, readOnlyFile, feedback,
+    saveBlocked, applyBlocked, putBackBlocked,
+    historyKey, history,
+    save, apply, putBack, useVersion
+  });
 }

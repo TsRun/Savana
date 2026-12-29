@@ -61,17 +61,20 @@
 - **Choix** : `AGENTS.md` devient la source unique (règles et commandes), `CLAUDE.md` ne fait que l'importer, et le journal des décisions passe de `docs/` à la racine (`DECISIONS.md`).
 - **Pourquoi** : une seule copie à tenir à jour, visible dès la racine. `docs/` étant publié par GitHub Pages, les décisions n'y figurent plus.
 
-## 2026-12-29 : réglages LoL d'un compte modèle appliqués automatiquement
+## 2026-12-29 : réglages LoL appliqués à la demande
 
 - **Question** : Riot stocke raccourcis, interface, caméra et son par compte. À chaque changement de compte, il fallait donc tout refaire.
-- **Options envisagées** : mettre `PersistedSettings.json` en lecture seule (écarté : plus aucun réglage ne s'enregistre) ; copier les réglages par l'API locale du client LoL, comme lol-config-sync.
-- **Choix** : l'utilisateur désigne un compte modèle. Savana relit ses réglages quand il est connecté, puis les applique une fois à chaque connexion d'un autre compte présent dans Savana, client prêt et hors partie (phase `None` ou `Lobby`), après sauvegarde. Sans modèle, rien n'est écrit.
-- **Inclus et exclus** : raccourcis, interface, caméra, souris et son en jeu. Les runes, sets d'objets, graphismes, résolution, micro et autres réglages propres à la machine ne sont jamais copiés. Un raccourci propre à un champion et absent du modèle est vidé, pour reprendre le raccourci général.
+- **Options envisagées** : mettre `PersistedSettings.json` en lecture seule (écarté : plus aucun réglage ne s'enregistre) ; appliquer automatiquement les réglages d'un compte modèle à chaque connexion, avec exclusion et restauration (essayé le même jour, puis remplacé) ; un bouton.
+- **Choix** : rien ne s'écrit dans LoL sans clic. « Enregistrer les réglages de ce compte » crée un jeu unique, « Mes réglages ». « Appliquer mes réglages » l'écrit sur le compte connecté. « Remettre » réécrit d'anciens réglages sur le compte dont ils viennent.
+- **Raison** : demande de Mathis : « j'aimerais que juste on ait un bouton pour appliquer les trucs. Et j'aimerais qu'on puisse garder en mémoire les anciennes touches et donc pouvoir le remettre aussi à la demande. »
+- **Inclus et exclus** : raccourcis, interface, caméra, souris et son en jeu. Les runes, sets d'objets, graphismes, résolution, micro et autres réglages propres à la machine ne sont jamais copiés. Un raccourci propre à un champion et absent de « Mes réglages » est vidé, pour reprendre le raccourci général.
+- **Anciens réglages** : l'état du compte est gardé avant chaque écriture, y compris une remise en place, donc tout est réversible. L'état d'origine n'est jamais réécrit ni supprimé ; au-delà, les 20 derniers sont gardés par compte. « Mes réglages » garde aussi ses 20 versions précédentes.
 - **Protections** :
-  - Sauvegarde impossible : aucune écriture. La sauvegarde d'origine, prise avant la première synchro, n'est jamais écrasée.
-  - Le client peut servir un instant les réglages du compte précédent : Savana attend 5 s après la connexion, et n'enregistre le modèle qu'après deux lectures identiques à 3 s d'écart au moins.
-  - Changement de compte ou de choix en cours de route : l'opération s'arrête. Après 3 échecs, plus d'essai avant la prochaine connexion.
-  - `PersistedSettings.json` déjà en lecture seule : signalé, et écritures en pause.
-- **Identification** : le PUUID de la base dépend de la clé d'API Riot, et rien ne garantit qu'il soit le même que celui du client. Savana compare donc le PUUID, puis le Riot ID, et retient ensuite le PUUID du client pour survivre aux renommages. Un compte absent de Savana n'est jamais modifié, faute d'écran pour l'exclure ou le restaurer.
-- **Plusieurs bases sur le même poste** : la version de dev, la version installée et les utilisateurs Savana locaux partagent le dossier `lol-settings`. Chacun a son propre modèle, ses exclusions et ses restaurations ; ceux des autres sont ignorés, sans être effacés. Un compte exclu dans une base n'est donc pas exclu dans une autre, mais celle-ci n'écrit rien tant qu'on n'y a pas choisi de modèle. Seules les sauvegardes, rangées par compte LoL, sont communes.
-- **Effets pour l'utilisateur** : il retrouve ses réglages sur chaque compte sans rien faire. Il peut exclure un compte, ou restaurer ses réglages d'origine, ce qui l'exclut aussitôt. Si le compte n'est pas connecté, la restauration attend sa prochaine connexion. Un réglage changé sur un compte qui n'est pas le modèle est remplacé à la connexion suivante.
+  - Sauvegarde impossible : aucune écriture.
+  - Écriture seulement hors partie (phase `None` ou `Lobby`), 5 s après la connexion, car le client peut servir un instant les réglages du compte précédent.
+  - Changement de compte en cours de route : l'opération s'arrête.
+  - Relecture après écriture : un réglage refusé par LoL est compté et signalé.
+  - `PersistedSettings.json` déjà en lecture seule : signalé, et écritures bloquées.
+- **Identification** : le PUUID de la base dépend de la clé d'API Riot, et rien ne garantit qu'il soit le même que celui du client. Savana compare donc le PUUID, puis le Riot ID, et retient ensuite le PUUID du client pour survivre aux renommages. Un compte absent de Savana n'est jamais modifié.
+- **Plusieurs bases sur le même poste** : la version de dev, la version installée et les utilisateurs Savana locaux partagent le dossier `lol-settings`. Chacun a ses propres « Mes réglages » ; ceux des autres sont ignorés, sans être effacés. Seuls les anciens réglages, rangés par compte LoL, sont communs.
+- **Version d'essai** : ses sauvegardes sont reprises, et son compte modèle devient « Mes réglages ». Ses fichiers restent en place.

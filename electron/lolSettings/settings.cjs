@@ -124,19 +124,63 @@ function buildPatch(wantedRaw, currentRaw) {
   return patch;
 }
 
-/** Valeurs demandées que le client n'a pas gardées, sous la forme "Section.clé". */
-function findRefused(patch, after) {
-  const refused = [];
-  for (const kind of ['game', 'input']) {
-    for (const [section, values] of Object.entries(patch[kind])) {
-      for (const [key, value] of Object.entries(values)) {
-        if (!sameValue(kind, section, value, after[kind]?.[section]?.[key])) refused.push(`${section}.${key}`);
-      }
-    }
-  }
-  return refused;
+const isEmptyPatch = (patch) => !Object.keys(patch.game).length && !Object.keys(patch.input).length;
+
+/** Réglages d'un patch, sous la forme "Section.clé". */
+const patchKeys = (patch) => [patch.game, patch.input]
+  .flatMap(part => Object.entries(part).flatMap(([section, values]) => Object.keys(values).map(key => `${section}.${key}`)));
+
+// ---------- Description lisible ----------
+
+const KEY_LABELS = {
+  evtShowScoreBoard: 'Tableau des scores',
+  evtOpenShop: 'Boutique',
+  evtPlayerAttackMove: 'Attaque en déplacement',
+  evtPlayerAttackMoveClick: 'Attaque en déplacement (clic)',
+  evtPlayerStopPosition: 'Arrêt',
+  evtPlayerHoldPosition: 'Tenir la position',
+  evtCameraSnap: 'Centrer la caméra',
+  evtCameraLockToggle: 'Verrouiller la caméra',
+  evtChampionOnly: 'Cibler seulement les champions',
+  evtUseVisionItem: 'Balise'
+};
+const KEY_PATTERNS = [
+  [/^evtCastSpell(\d)$/, 'Sort $1'],
+  [/^evtCastSpell(\d)smart$/, 'Sort $1, lancer rapide'],
+  [/^evtSmartCastSpell(\d)$/, 'Sort $1, lancer rapide'],
+  [/^evtNormalCastSpell(\d)$/, 'Sort $1, lancer normal'],
+  [/^evtSelfCastSpell(\d)$/, 'Sort $1 sur soi'],
+  [/^evtLevelSpell(\d)$/, 'Améliorer le sort $1'],
+  [/^evtCastAvatarSpell(\d)$/, "Sort d'invocateur $1"],
+  [/^evtUseItem(\d)$/, 'Objet $1']
+];
+const KEY_NAMES = { shift: 'Maj', ctrl: 'Ctrl', alt: 'Alt', space: 'Espace', return: 'Entrée', tab: 'Tab', esc: 'Échap' };
+
+function shortcutLabel(section, key) {
+  const pattern = KEY_PATTERNS.find(([regex]) => regex.test(key));
+  const label = KEY_LABELS[key]
+    || (pattern && key.replace(...pattern))
+    // Raccourci sans traduction : le nom de Riot, rendu lisible
+    || key.replace(/^evn?t/, '').replace(/([a-z])([A-Z0-9])/g, '$1 $2');
+  const champion = CHAMPION_SECTION.test(section) && section.split('.')[1];
+  return champion ? `${label} (${champion})` : label;
 }
 
-const isEmptyPatch = (part) => Object.keys(part).length === 0;
+function chordLabel(section, value) {
+  if (value === undefined) return 'par défaut';
+  const list = chords(section, value).filter(c => c !== UNBOUND);
+  if (!list.length) return CHAMPION_SECTION.test(section) && normalizeBinding(section, value) === '' ? 'touche générale' : 'aucune';
+  return list
+    .map(c => [...c.matchAll(/\[(.+?)\](?=\[|$)/g)]
+      .map(([, name]) => KEY_NAMES[name] || name.replace(/^button/, 'bouton ').replace(/^./, c => c.toUpperCase())).join('+'))
+    .join(' ou ');
+}
 
-module.exports = { filterPortable, isUsable, buildPatch, findRefused, isEmptyPatch };
+/** Ce qu'un patch change par rapport à `before` : nombre de réglages, et touches en clair (« Sort 1 : A → Q »). */
+function describeChanges(before, patch) {
+  const keys = Object.entries(patch.input).flatMap(([section, values]) => Object.entries(values).map(([key, value]) =>
+    `${shortcutLabel(section, key)} : ${chordLabel(section, before.input[section]?.[key])} → ${chordLabel(section, value)}`));
+  return { count: patchKeys(patch).length, keys };
+}
+
+module.exports = { filterPortable, isUsable, buildPatch, isEmptyPatch, patchKeys, describeChanges };

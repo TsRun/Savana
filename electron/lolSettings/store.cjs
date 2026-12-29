@@ -1,17 +1,23 @@
-// Fichiers de la synchronisation des réglages LoL, dans {userData}/lol-settings :
-//   state.json                       comptes modèles, exclusions, dernier résultat par compte
-//   profiles/<clé>.json              réglages d'un compte modèle
-//   backups/<puuid>/original.json    réglages d'avant la première synchro, jamais réécrit
-//   backups/<puuid>/<date>.json      les 10 dernières sauvegardes avant écriture
+// Fichiers des réglages LoL, dans {userData}/lol-settings :
+//   state.json                       lien entre compte Savana et PUUID du client LoL
+//   mine/<id>.json                   « Mes réglages » d'une base Savana, et leurs versions précédentes
+//   backups/<puuid>/original.json    réglages d'avant la toute première écriture, jamais réécrit
+//   backups/<puuid>/<date>.json      réglages d'avant les écritures suivantes, les 20 derniers
 // Les sauvegardes sont rangées par PUUID du client LoL : supprimer puis rajouter
-// un compte dans Savana ne fait pas perdre ses réglages d'origine.
+// un compte dans Savana ne fait pas perdre son historique.
 // Le dossier est commun à la version de dev, à la version installée et à tous les
-// utilisateurs Savana : les clés de compte viennent donc de plusieurs bases.
+// utilisateurs Savana. Leurs clés de compte diffèrent : c'est par elles qu'une base
+// reconnaît ses réglages.
+// La première version (synchro automatique) rangeait les réglages du compte modèle dans
+// profiles/<clé>.json et sa clé dans state.json (modelKeys) : legacyProfile les relit.
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
-const RECENT_BACKUPS = 10;
+const KEPT_BACKUPS = 20;
+const KEPT_VERSIONS = 20;
+const BACKUP_ID = /^(original|\d{4}-[\dTZ-]+)$/;
 
 function writeAtomic(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -28,64 +34,98 @@ function writeAtomic(file, data) {
   fs.renameSync(tmp, file);
 }
 
+/** Contenu d'un fichier JSON, null s'il est absent ou abîmé. Lève une erreur s'il est verrouillé. */
+function readJson(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf-8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+const jsonNames = (folder) => {
+  if (!fs.existsSync(folder)) return [];
+  return fs.readdirSync(folder).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5));
+};
+
 function createStore(dir) {
   const stateFile = path.join(dir, 'state.json');
-  const profileFile = (key) => {
-    if (!/^[\w-]+$/.test(key)) throw new Error('Clé de compte inattendue');
-    return path.join(dir, 'profiles', `${key}.json`);
-  };
+  const mineDir = path.join(dir, 'mine');
 
   const backupDir = (puuid) => {
     if (!/^[\w-]{8,128}$/.test(puuid)) throw new Error('PUUID inattendu');
     return path.join(dir, 'backups', puuid);
   };
-  const originalFile = (puuid) => path.join(backupDir(puuid), 'original.json');
+  const backupFile = (puuid, id) => {
+    if (!BACKUP_ID.test(id)) throw new Error('Sauvegarde inconnue');
+    return path.join(backupDir(puuid), `${id}.json`);
+  };
+  const datedBackups = (puuid) => jsonNames(backupDir(puuid)).filter(id => id !== 'original' && BACKUP_ID.test(id)).sort();
+
+  const loadState = () => {
+    const state = readJson(stateFile);
+    // Abîmé : gardé de côté, les liens se refont à la prochaine connexion
+    if (!state && fs.existsSync(stateFile)) fs.renameSync(stateFile, path.join(dir, 'state.corrupt.json'));
+    return { ...state, accounts: state?.accounts || {} };
+  };
 
   return {
-    /** Lève une erreur si le fichier existe mais ne peut pas être lu (verrou, droits). */
-    loadState() {
-      const empty = { modelKeys: [], accounts: {} };
-      if (!fs.existsSync(stateFile)) return empty;
-      const text = fs.readFileSync(stateFile, 'utf-8');
-      try {
-        const state = JSON.parse(text);
-        return { modelKeys: state.modelKeys || [], accounts: state.accounts || {} };
-      } catch {
-        // Illisible : plus de modèle, donc plus aucune écriture. Le fichier est gardé de côté.
-        try { fs.renameSync(stateFile, path.join(dir, 'state.corrupt.json')); } catch { /* tant pis */ }
-        return empty;
-      }
+    /** { clé de compte: PUUID du client LoL } */
+    loadLinks() {
+      return Object.fromEntries(Object.entries(loadState().accounts).map(([key, account]) => [key, account?.puuid]));
     },
-    saveState: (state) => writeAtomic(stateFile, state),
-
-    loadProfile(key) {
-      try {
-        return JSON.parse(fs.readFileSync(profileFile(key), 'utf-8'));
-      } catch {
-        return null;
-      }
-    },
-    saveProfile: (key, profile) => writeAtomic(profileFile(key), profile),
-    deleteProfile: (key) => fs.rmSync(profileFile(key), { force: true }),
-
-    hasOriginal: (puuid) => !!puuid && fs.existsSync(originalFile(puuid)),
-    loadOriginal: (puuid) => JSON.parse(fs.readFileSync(originalFile(puuid), 'utf-8')).settings,
-
-    /** Sauvegarde d'avant la première synchro. Lève une erreur si elle existe mais n'est plus lisible. */
-    ensureOriginal(puuid, settings) {
-      if (this.hasOriginal(puuid)) {
-        this.loadOriginal(puuid);
-        return;
-      }
-      writeAtomic(originalFile(puuid), { savedAt: new Date().toISOString(), settings });
+    /** Repart du fichier : un autre Savana ouvert a pu y ajouter ses comptes. */
+    saveLink(key, puuid) {
+      const state = loadState();
+      state.accounts[key] = { ...state.accounts[key], puuid };
+      writeAtomic(stateFile, state);
     },
 
-    saveRecent(puuid, settings) {
-      const folder = backupDir(puuid);
-      const now = new Date().toISOString();
-      writeAtomic(path.join(folder, `${now.replace(/[:.]/g, '-')}.json`), { savedAt: now, settings });
-      const recent = fs.readdirSync(folder).filter(f => /^\d{4}-.*\.json$/.test(f)).sort();
-      for (const old of recent.slice(0, -RECENT_BACKUPS)) fs.rmSync(path.join(folder, old), { force: true });
+    /**
+     * « Mes réglages » de la base qui possède l'un de ces comptes, ou null :
+     * { id, keys, current: { savedAt, riotId, settings }, previous: [mêmes objets, du plus récent au plus ancien] }
+     */
+    findMine(keys) {
+      const owned = jsonNames(mineDir)
+        .map(id => ({ ...readJson(path.join(mineDir, `${id}.json`)), id }))
+        .filter(mine => mine.current?.settings && mine.keys?.some(k => keys.includes(k)));
+      return owned.sort((a, b) => b.current.savedAt.localeCompare(a.current.savedAt))[0] || null;
+    },
+    saveMine({ id = crypto.randomBytes(8).toString('hex'), keys, current, previous }) {
+      writeAtomic(path.join(mineDir, `${id}.json`), { keys, current, previous: previous.slice(0, KEPT_VERSIONS) });
+    },
+    /** Réglages du compte modèle choisi avec la première version, si c'est un de ces comptes. */
+    legacyProfile(keys) {
+      const key = (loadState().modelKeys || []).find(k => keys.includes(k));
+      const profile = key && /^[\w-]+$/.test(key) && readJson(path.join(dir, 'profiles', `${key}.json`));
+      return profile?.settings ? { key, savedAt: profile.savedAt, settings: profile.settings } : null;
+    },
+
+    /**
+     * Garde les réglages d'un compte juste avant une écriture.
+     * @param {{ action: string, patch: object, settings: object }} backup  patch = ce qui va être écrit
+     */
+    saveBackup(puuid, backup) {
+      const savedAt = new Date().toISOString();
+      const isFirst = !fs.existsSync(backupFile(puuid, 'original'));
+      const id = isFirst ? 'original' : savedAt.replace(/[:.]/g, '-');
+      writeAtomic(backupFile(puuid, id), { savedAt, ...backup });
+      for (const old of datedBackups(puuid).slice(0, -KEPT_BACKUPS)) fs.rmSync(backupFile(puuid, old), { force: true });
+    },
+    loadBackup: (puuid, id) => readJson(backupFile(puuid, id)),
+    /** Du plus récent au plus ancien, l'original en dernier. Les fichiers abîmés sont ignorés. */
+    listBackups(puuid) {
+      return ['original', ...datedBackups(puuid)]
+        .map(id => ({ ...this.loadBackup(puuid, id), id }))
+        .filter(b => b.settings)
+        .reverse();
     }
   };
 }

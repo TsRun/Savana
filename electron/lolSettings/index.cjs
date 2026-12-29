@@ -1,8 +1,8 @@
-// Branche la synchronisation des réglages LoL sur Electron (IPC + dossier de données).
+// Branche les réglages LoL sur Electron (IPC + dossier de données).
 
 const path = require('path');
 const { createStore } = require('./store.cjs');
-const { SettingsSync } = require('./engine.cjs');
+const { LolSettings } = require('./engine.cjs');
 
 /**
  * @param {object} deps
@@ -11,29 +11,29 @@ const { SettingsSync } = require('./engine.cjs');
  * @param {(channel: string, payload: object) => void} deps.send  vers la fenêtre
  */
 function setupLolSettings({ ipcMain, userDataDir, send }) {
-  const sync = new SettingsSync({
+  const engine = new LolSettings({
     store: createStore(path.join(userDataDir, 'lol-settings')),
     log: message => console.log('[LolSettings]', message)
   });
-  sync.on('change', state => send('lol-settings:state', state));
-  sync.on('notice', notice => send('lol-settings:notice', notice));
+  engine.on('change', state => send('lol-settings:state', state));
 
-  const handle = (name, action) => ipcMain.handle(`lol-settings:${name}`, (_event, ...args) => {
+  const handle = (name, action) => ipcMain.handle(`lol-settings:${name}`, async (_event, ...args) => {
     try {
-      action(...args);
-      return { success: true, state: sync.getState() };
+      const result = await action(...args);
+      return { success: true, result, state: engine.getState() };
     } catch (err) {
-      return { success: false, error: err.message };
+      return { success: false, error: err.message, state: engine.getState() };
     }
   });
   handle('get-state', () => {});
-  handle('set-accounts', accounts => sync.setAccounts(accounts));
-  handle('set-model', key => sync.setModel(key));
-  handle('set-excluded', (key, excluded) => sync.setExcluded(key, excluded));
-  handle('restore', key => sync.requestRestore(key));
-  handle('forget', key => sync.forgetAccount(key));
+  handle('set-accounts', accounts => engine.setAccounts(accounts));
+  handle('history', key => engine.history(key));
+  handle('save', () => engine.save());
+  handle('use-version', savedAt => engine.useVersion(savedAt));
+  handle('apply', () => engine.apply());
+  handle('put-back', (key, id) => engine.putBack(key, id));
 
-  return sync;
+  return engine;
 }
 
 module.exports = { setupLolSettings };

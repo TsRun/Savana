@@ -53,19 +53,19 @@ Three processes work together:
 - Riot Client sessions are YAML files saved to `{userData}/sessions/{session_key}/RiotGamesPrivateSettings.yaml.enc`, encrypted with Electron `safeStorage` (DPAPI). `session_key` is a random per-account key in the DB (never the pseudo, never the id: dev and prod share the sessions folder but not the DB). Legacy pseudo-named folders are migrated by `migrate-sessions` (packaged app only)
 - `GET /api/smurfs` never returns passwords (`HasPassword` flag only); credentials are fetched per account via `GET /api/smurfs/:id/credentials`
 
-### LoL settings sync
+### LoL settings on demand
 
-`electron/lolSettings/` copies the in-game settings of a "model account" to every other Savana account that connects, through the LoL client's local API (LCU, lockfile in the League install folder, not the Riot Client one).
+`electron/lolSettings/` saves the in-game settings of the account connected to LoL as "Mes réglages", applies them to another account on click, and puts older settings back on click. It uses the LoL client's local API (LCU, lockfile in the League install folder, not the Riot Client one).
 
-- `engine.cjs`: polling state machine, no Electron dependency. `settings.cjs`: which settings are copied. `leagueClient.cjs`: install detection and HTTP. `store.cjs`: files. `index.cjs`: IPC wiring (`lol-settings:*`), the only part tied to Electron.
-- Data lives in `{userData}/lol-settings/`: `state.json`, `profiles/{account key}.json`, `backups/{client puuid}/original.json` (written once, never overwritten) plus the 10 latest dated backups.
-- That folder is shared by the dev and installed apps and by every local Savana user, whose account keys differ. `state.json` therefore mixes several databases: only keys in the current account list count, and other keys must never be erased. Every save re-reads the file first, since two apps can run at once.
-- Invariants: no write without a model account from the current account list (except a requested restore), a saved backup, `ready === true` and phase `None`/`Lobby`. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
+- `engine.cjs`: polls the client with GET requests only and runs the actions, no Electron dependency. `settings.cjs`: which settings are copied, and the readable list of changed keys. `leagueClient.cjs`: install detection and HTTP. `store.cjs`: files. `index.cjs`: IPC wiring (`lol-settings:*`), the only part tied to Electron.
+- Data lives in `{userData}/lol-settings/`: `mine/{id}.json` ("Mes réglages" and its 20 previous versions), `backups/{client puuid}/original.json` (written once, never rewritten nor deleted) plus the 20 latest dated backups, and `state.json` (account key to client PUUID). `profiles/` and `modelKeys` come from the trial version with a model account: read to adopt that model, never erased.
+- That folder is shared by the dev and installed apps and by every local Savana user, whose account keys differ. A `mine/{id}.json` belongs to the database sharing at least one account key with it; others are ignored, never erased. Every save re-reads the file first, since two apps can run at once.
+- Invariants: LoL is written to only by `apply()` and `putBack()`, called by a click, never by the polling loop. Each write needs a Savana account, a saved backup, `ready === true` and phase `None`/`Lobby`. A backup only goes back to the account it came from. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
 - The account list comes from the Vue app (`src/composables/useLolSettings.js`), so accounts are only known once the user is logged in.
 
 ### IPC bridge
 
-`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), resetRiotClient, getApiConfig, `lolSettings` (model account, exclusion, restore), and a `launch-status` event listener for loading overlays.
+`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), resetRiotClient, getApiConfig, `lolSettings` (save, apply, history, put back), and a `launch-status` event listener for loading overlays.
 
 ## Database
 

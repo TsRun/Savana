@@ -105,16 +105,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('reset-riot-client');
   },
 
-  // Réglages LoL copiés depuis un compte modèle (electron/lolSettings)
+  // Réglages LoL enregistrés, appliqués et remis à la demande (electron/lolSettings)
   lolSettings: {
     getState: () => ipcRenderer.invoke('lol-settings:get-state'),
     setAccounts: (accounts) => ipcRenderer.invoke('lol-settings:set-accounts', accounts),
-    setModel: (key) => ipcRenderer.invoke('lol-settings:set-model', key),
-    setExcluded: (key, excluded) => ipcRenderer.invoke('lol-settings:set-excluded', key, excluded),
-    restore: (key) => ipcRenderer.invoke('lol-settings:restore', key),
-    forget: (key) => ipcRenderer.invoke('lol-settings:forget', key),
-    onState: (callback) => ipcRenderer.on('lol-settings:state', (_event, state) => callback(state)),
-    onNotice: (callback) => ipcRenderer.on('lol-settings:notice', (_event, notice) => callback(notice))
+    history: (key) => ipcRenderer.invoke('lol-settings:history', key),
+    save: () => ipcRenderer.invoke('lol-settings:save'),
+    useVersion: (savedAt) => ipcRenderer.invoke('lol-settings:use-version', savedAt),
+    apply: () => ipcRenderer.invoke('lol-settings:apply'),
+    putBack: (key, id) => ipcRenderer.invoke('lol-settings:put-back', key, id),
+    onState: (callback) => ipcRenderer.on('lol-settings:state', (_event, state) => callback(state))
   },
 
   // Vérifier si on est dans Electron

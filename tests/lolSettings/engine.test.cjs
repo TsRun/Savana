@@ -6,62 +6,61 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { startFakeLeague } = require('./fakeLcu.cjs');
 const { createStore } = require('../../electron/lolSettings/store.cjs');
-const { SettingsSync } = require('../../electron/lolSettings/engine.cjs');
+const { LolSettings } = require('../../electron/lolSettings/engine.cjs');
 
 const PATCH_GAME = 'PATCH /lol-game-settings/v1/game-settings';
 const PATCH_INPUT = 'PATCH /lol-game-settings/v1/input-settings';
 const SAVE = 'POST /lol-game-settings/v1/save';
 
-const MODEL = 'puuid-modele';
+const MAIN = 'puuid-principal';
 const ALT = 'puuid-secondaire';
 const ACCOUNTS = [
-  { key: 'k-model', puuid: MODEL, riotId: 'Modele#EUW' },
+  { key: 'k-main', puuid: MAIN, riotId: 'Principal#EUW' },
   // PUUID de l'API web, différent de celui du client
   { key: 'k-alt', puuid: 'puuid-chiffre-par-la-cle-api', riotId: 'Secondaire#EUW' }
 ];
 
-let lol, dir, logs, notices;
+let lol, dir, logs;
 
 const newEngine = (timings, accounts = ACCOUNTS) => {
-  const engine = new SettingsSync({
+  const engine = new LolSettings({
     store: createStore(dir),
     locate: () => lol.installDir,
-    timings: { settleMs: 0, debounceMs: 0, verifyMs: 0, retryMs: 0, ...timings },
+    timings: { settleMs: 0, verifyMs: 0, ...timings },
     log: m => logs.push(m)
   });
-  engine.on('notice', n => notices.push(n));
   engine.setAccounts(accounts);
   return engine;
 };
 
-async function login(engine, puuid) {
-  lol.loggedIn = null;
-  await engine.tick();
-  lol.loggedIn = puuid;
-}
-
-/** Moteur dont le profil du compte modèle est déjà enregistré, compte secondaire connecté. */
-async function engineWithProfile(timings) {
+/** Réglages de MAIN enregistrés, puis ALT connecté. */
+async function engineWithMine(timings) {
   const engine = newEngine(timings);
-  engine.setModel('k-model');
-  lol.loggedIn = MODEL;
+  lol.loggedIn = MAIN;
+  await engine.save();
+  lol.loggedIn = ALT;
   await engine.tick();
-  await engine.tick();
-  assert.ok(engine.getState().profileSavedAt, 'profil enregistré');
-  await login(engine, ALT);
-  notices.length = 0;
   return engine;
 }
 
-const originalPath = () => path.join(dir, 'backups', ALT, 'original.json');
-const lastResult = (engine) => engine.getState().accounts['k-alt']?.last?.result;
+const read = (...parts) => JSON.parse(fs.readFileSync(path.join(dir, ...parts), 'utf-8'));
+const write = (data, ...parts) => {
+  const file = path.join(dir, ...parts);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(data));
+};
+const copy = (value) => JSON.parse(JSON.stringify(value));
+const backups = (puuid = ALT) => {
+  const folder = path.join(dir, 'backups', puuid);
+  return fs.existsSync(folder) ? fs.readdirSync(folder).sort() : [];
+};
+const spell1 = (puuid) => lol.settings(puuid).input.GameEvents.evtCastSpell1;
 
 beforeEach(async () => {
   logs = [];
-  notices = [];
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savana-store-'));
   lol = await startFakeLeague();
-  lol.addAccount(MODEL, 'Modele#EUW', {
+  lol.addAccount(MAIN, 'Principal#EUW', {
     General: { GameMouseSpeed: 55, Width: 2560 }, HUD: { MinimapScale: 2 }, Volume: { MasterVolume: 0.8 },
     Performance: { ShadowQuality: 0 }, GameEvents: { evtCastSpell1: '[a]' }
   });
@@ -79,511 +78,431 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('sans compte modèle, aucune requête ni écriture', async () => {
-  const engine = newEngine();
-  let requests = 0;
-  lol.onRequest = () => { requests++; };
-  lol.loggedIn = ALT;
-  await engine.tick();
-  assert.equal(requests, 0);
-  assert.equal(engine.getState().status, 'idle');
-  assert.deepEqual(fs.readdirSync(dir), []);
+// ---------- Rien sans clic ----------
+
+test('aucune écriture sans clic : démarrage, connexion, changement de compte, retour de partie', async () => {
+  await engineWithMine();
+  const requests = [];
+  lol.onRequest = (route) => { requests.push(route); };
+
+  const engine = newEngine({ pollMs: 5 });
+  engine.start();
+  for (const puuid of [ALT, null, MAIN, ALT]) {
+    lol.loggedIn = puuid;
+    await new Promise(r => setTimeout(r, 40));
+  }
+  lol.phase = 'InProgress';
+  await new Promise(r => setTimeout(r, 40));
+  lol.phase = 'None';
+  await new Promise(r => setTimeout(r, 40));
+  engine.stop();
+
+  assert.equal(engine.getState().connected.key, 'k-alt');
+  assert.ok(requests.length > 10);
+  assert.ok(requests.every(r => r.startsWith('GET ')), 'uniquement des lectures');
+  assert.equal(lol.writes.length, 0);
+  assert.deepEqual(backups(), []);
 });
 
-test('modèle choisi mais jamais connecté : rien n\'est écrit', async () => {
+test('arrêté, le suivi ne demande plus rien à LoL', async () => {
+  const engine = newEngine({ pollMs: 5 });
+  engine.start();
+  await new Promise(r => setTimeout(r, 30));
+  engine.stop();
+  await engine.ticking;
+  let requests = 0;
+  lol.onRequest = () => { requests++; };
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(requests, 0);
+});
+
+// ---------- Mes réglages ----------
+
+test('enregistrer : réglages transférables du compte connecté, rien n\'est écrit dans LoL', async () => {
   const engine = newEngine();
-  engine.setModel('k-model');
-  lol.loggedIn = ALT;
-  await engine.tick();
-  assert.equal(engine.getState().status, 'no-profile');
+  lol.loggedIn = MAIN;
+  assert.deepEqual(await engine.save(), { riotId: 'Principal#EUW', type: 'saved' });
+  assert.equal(lol.writes.length, 0);
+  assert.equal(engine.getState().mine.riotId, 'Principal#EUW');
+  const { settings } = engine.mine.current;
+  assert.equal(settings.input.GameEvents.evtCastSpell1, '[a]');
+  assert.equal(settings.game.General.Width, undefined);
+  assert.equal(settings.game.Performance.ShadowQuality, undefined);
+
+  assert.equal((await engine.save()).type, 'unchanged');
+  assert.equal(engine.getState().mine.previous.length, 0);
+});
+
+test('ré-enregistrer garde la version précédente, qui peut être reprise', async () => {
+  const engine = await engineWithMine();
+  await engine.save();
+  let { mine } = engine.getState();
+  assert.equal(mine.riotId, 'secondaire#euw');
+  assert.equal(mine.previous.length, 1);
+  assert.equal(mine.previous[0].riotId, 'Principal#EUW');
+  assert.ok(mine.previous[0].changes.keys.includes('Sort 1 : A → Q'));
+
+  engine.useVersion(mine.previous[0].savedAt);
+  ({ mine } = newEngine().getState());
+  assert.equal(mine.riotId, 'Principal#EUW');
+  assert.deepEqual(mine.previous.map(v => v.riotId), ['secondaire#euw']);
+  assert.equal(lol.writes.length, 0);
+  assert.throws(() => engine.useVersion('inconnue'), /introuvable/);
+});
+
+test('réponse vide du client : ni enregistrement, ni écriture', async () => {
+  const engine = await engineWithMine();
+  lol.accounts[ALT].settings = { game: {}, input: {} };
+  await assert.rejects(engine.save(), /incomplets/);
+  await assert.rejects(engine.apply(), /incomplets/);
+  assert.equal(engine.getState().mine.riotId, 'Principal#EUW');
   assert.equal(lol.writes.length, 0);
 });
 
-test('applique le profil, vérifie, et laisse les réglages de la machine', async () => {
-  const engine = await engineWithProfile();
-  await engine.tick();
+test('compte changé pendant l\'enregistrement : rien n\'est gardé', async () => {
+  const engine = newEngine();
+  lol.loggedIn = MAIN;
+  lol.onRequest = (route) => { if (route.endsWith('/input-settings')) lol.loggedIn = ALT; };
+  await assert.rejects(engine.save(), /a changé/);
+  assert.equal(engine.getState().mine, null);
+});
+
+// ---------- Appliquer ----------
+
+test('appliquer : sauvegarde, écrit, vérifie, laisse les réglages de la machine', async () => {
+  const engine = await engineWithMine();
+  const before = copy(lol.settings(ALT));
+  const result = await engine.apply();
+  assert.deepEqual(result, { riotId: 'secondaire#euw', type: 'written', count: 5, refused: 0 });
 
   const { game, input } = lol.settings(ALT);
   assert.equal(game.General.GameMouseSpeed, 55);
   assert.equal(game.HUD.MinimapScale, 2);
   assert.equal(game.Volume.MasterVolume, 0.8);
   assert.equal(input.GameEvents.evtCastSpell1, '[a]');
-  assert.equal(input['Quickbinds.Ahri'].evtCastSpell1smart, '', 'touche de champion absente du modèle remise au global');
+  assert.equal(input['Quickbinds.Ahri'].evtCastSpell1smart, '', 'touche de champion absente remise au général');
   assert.equal(game.General.Width, 1920, 'résolution intacte');
   assert.equal(game.Performance.ShadowQuality, 4, 'graphismes intacts');
 
-  assert.ok(lol.writes.every(w => w.puuid === ALT), 'jamais d\'écriture sur le modèle');
+  assert.ok(lol.writes.every(w => w.puuid === ALT), 'aucun autre compte touché');
   assert.equal(lol.writes.at(-1).route, SAVE);
-  assert.equal(engine.getState().status, 'synced');
-  assert.deepEqual(notices, [{ type: 'synced', key: 'k-alt', refused: 0 }]);
+  assert.deepEqual(read('backups', ALT, 'original.json').settings, before);
+  assert.equal(engine.getState().busy, null);
+});
 
-  // Une seule synchro par connexion
+test('déjà identiques : ni écriture ni sauvegarde', async () => {
+  const engine = await engineWithMine();
+  await engine.apply();
   const count = lol.writes.length;
+  assert.equal((await engine.apply()).type, 'identical');
+  assert.equal(lol.writes.length, count);
+  assert.deepEqual(backups(), ['original.json']);
+});
+
+test('boutons inactifs avec leur raison, et refus au clic', async () => {
+  const engine = newEngine();
+  const blockedApply = async (pattern) => {
+    await assert.rejects(engine.apply(), pattern);
+    assert.match(engine.getState().blocked.apply, pattern);
+    assert.equal(lol.writes.length, 0);
+  };
+  await blockedApply(/n'est pas ouvert/);
+  lol.loggedIn = ALT;
+  await blockedApply(/Enregistre d'abord/);
+  assert.equal(engine.getState().blocked.save, null);
+
+  lol.loggedIn = MAIN;
+  await engine.save();
+  lol.loggedIn = ALT;
+  for (const phase of ['InProgress', 'ChampSelect', 'Matchmaking', 'Reconnect', null]) {
+    lol.phase = phase;
+    await blockedApply(/en partie/);
+    assert.match(engine.getState().blocked.putBack, /en partie/);
+  }
+  lol.phase = 'Lobby';
+  lol.ready = false;
+  await blockedApply(/charge/);
+  lol.ready = true;
+
+  lol.addAccount('puuid-inconnu', 'Inconnu#EUW');
+  lol.loggedIn = 'puuid-inconnu';
+  await blockedApply(/pas dans Savana/);
+  await assert.rejects(engine.save(), /pas dans Savana/);
+
+  lol.loggedIn = ALT;
+  engine.locate = () => null;
+  await blockedApply(/introuvable/);
+  engine.locate = () => lol.installDir;
+  assert.equal((await engine.apply()).type, 'written', 'accepté dans un salon');
+});
+
+test('attente après une connexion : le client peut servir les réglages du compte précédent', async () => {
+  const engine = await engineWithMine({ settleMs: 0 });
+  engine.timings.settleMs = 60;
+  lol.loggedIn = MAIN;
   await engine.tick();
+  await assert.rejects(engine.apply(), /quelques secondes/);
+  await assert.rejects(engine.save(), /quelques secondes/);
+  await new Promise(r => setTimeout(r, 70));
+  await engine.tick();
+  assert.equal(engine.getState().blocked.apply, null);
+});
+
+test('PersistedSettings.json en lecture seule : signalé, écriture refusée, enregistrement permis', async () => {
+  const engine = await engineWithMine();
+  const file = path.join(lol.installDir, 'Config', 'PersistedSettings.json');
+  fs.chmodSync(file, 0o444);
+  await assert.rejects(engine.apply(), /lecture seule/);
+  assert.equal(engine.getState().readOnlyFile, file);
+  assert.equal(engine.getState().blocked.save, null);
+  assert.equal(fs.statSync(file).mode & 0o222, 0, 'fichier laissé tel quel');
+  fs.chmodSync(file, 0o644);
+  assert.equal((await engine.apply()).type, 'written');
+});
+
+test('partie lancée entre deux écritures : la seconde n\'a pas lieu, l\'historique permet de revenir', async () => {
+  const engine = await engineWithMine();
+  lol.onRequest = (route) => { if (route === PATCH_GAME) lol.phase = 'InProgress'; };
+  await assert.rejects(engine.apply(), /en partie.*historique/s);
+  assert.ok(!lol.writes.some(w => w.route === PATCH_INPUT));
+  assert.deepEqual(backups(), ['original.json']);
+});
+
+test('compte changé avant ou pendant l\'écriture : le suivant n\'est pas touché', async () => {
+  const engine = await engineWithMine();
+  lol.addAccount('puuid-autre', 'Autre#EUW');
+  lol.onRequest = (route) => { if (route.endsWith('/input-settings')) lol.loggedIn = 'puuid-autre'; };
+  await assert.rejects(engine.apply(), /a changé/);
+  assert.equal(lol.writes.length, 0);
+  assert.deepEqual(backups(), []);
+
+  lol.loggedIn = ALT;
+  const untouched = copy(lol.settings('puuid-autre'));
+  lol.onRequest = (route) => { if (route === SAVE || route === PATCH_INPUT) lol.loggedIn = 'puuid-autre'; };
+  // Le changement survient pendant la requête elle-même : aucune requête suivante ne doit partir
+  await assert.rejects(engine.apply(), /a changé/);
+  assert.ok(!lol.writes.some(w => w.route === SAVE));
+  assert.deepEqual(lol.settings('puuid-autre').game, untouched.game);
+});
+
+test('compte retiré de Savana ou application fermée pendant une écriture : la suite est annulée', async () => {
+  const engine = await engineWithMine();
+  lol.onRequest = (route) => { if (route === PATCH_GAME) engine.setAccounts([ACCOUNTS[0]]); };
+  await assert.rejects(engine.apply(), /a changé/);
+  assert.ok(!lol.writes.some(w => w.route === PATCH_INPUT));
+
+  engine.setAccounts(ACCOUNTS);
+  lol.settings(ALT).game.HUD.MinimapScale = 1;
+  lol.onRequest = (route) => { if (route === PATCH_GAME) engine.stop(); };
+  await assert.rejects(engine.apply(), /a changé/);
+  assert.ok(!lol.writes.some(w => w.route === PATCH_INPUT));
+});
+
+test('deux clics : une seule opération', async () => {
+  const engine = await engineWithMine();
+  const first = engine.apply();
+  assert.equal(engine.getState().busy, 'apply');
+  await assert.rejects(engine.apply(), /déjà en cours/);
+  await assert.rejects(engine.save(), /déjà en cours/);
+  assert.equal((await first).type, 'written');
+  assert.equal(lol.writes.filter(w => w.route === SAVE).length, 1);
+});
+
+test('sauvegarde impossible : rien n\'est écrit', async () => {
+  const engine = await engineWithMine();
+  engine.store.saveBackup = () => { throw Object.assign(new Error('plein'), { code: 'ENOSPC' }); };
+  await assert.rejects(engine.apply(), /ENOSPC.*rien n'a été modifié/);
+  assert.equal(lol.writes.length, 0);
+});
+
+test('valeur refusée par le client : comptée, le reste est appliqué', async () => {
+  const engine = await engineWithMine();
+  lol.refuse.add('HUD.MinimapScale');
+  const result = await engine.apply();
+  assert.equal(result.refused, 1);
+  assert.equal(spell1(ALT), '[a]');
+});
+
+test('erreur ou fermeture du client pendant l\'écriture : échec expliqué, nouvel essai possible', async () => {
+  const engine = await engineWithMine();
+  lol.fail[PATCH_INPUT] = 500;
+  await assert.rejects(engine.apply(), /HTTP 500.*historique/s);
+  lol.fail = {};
+  const result = await engine.apply();
+  assert.equal(result.type, 'written');
+  assert.equal(engine.history('k-alt').length, 2);
+
+  await lol.close({ keepLockfile: true });
+  await assert.rejects(engine.apply(), /n'est pas ouvert/);
+});
+
+// ---------- Historique et remise en place ----------
+
+test('historique : date, touches changées, remise en place toujours réversible', async () => {
+  const engine = await engineWithMine();
+  const before = copy(lol.settings(ALT));
+  await engine.apply();
+  const applied = copy(lol.settings(ALT));
+
+  let [entry] = engine.history('k-alt');
+  assert.equal(entry.id, 'original');
+  assert.equal(entry.action, 'apply');
+  assert.ok(Date.parse(entry.savedAt));
+  assert.equal(entry.changes.count, 5);
+  assert.deepEqual(entry.changes.keys.sort(), ['Sort 1 : Q → A', 'Sort 1, lancer rapide (Ahri) : X → touche générale']);
+
+  assert.equal((await engine.putBack('k-alt', 'original')).type, 'written');
+  assert.deepEqual(lol.settings(ALT), before);
+  const history = engine.history('k-alt');
+  assert.deepEqual(history.map(h => h.action), ['put-back', 'apply']);
+  assert.ok(history[0].changes.keys.includes('Sort 1 : A → Q'));
+
+  await engine.putBack('k-alt', history[0].id);
+  assert.deepEqual(lol.settings(ALT), applied);
+});
+
+test('raccourci de mode de jeu : remis aussi quand sa touche est libérée au même moment', async () => {
+  lol.settings(ALT).input.GameEvents.evtTFTReroll = '[a]';
+  lol.settings(MAIN).input.GameEvents.evtTFTReroll = '[f9]';
+  const engine = await engineWithMine();
+  await engine.apply();
+  assert.equal(lol.settings(ALT).input.GameEvents.evtTFTReroll, '[f9]');
+  assert.equal((await engine.putBack('k-alt', 'original')).refused, 0);
+  assert.equal(lol.settings(ALT).input.GameEvents.evtTFTReroll, '[a]');
+  assert.equal(spell1(ALT), '[q]');
+});
+
+test('remettre : refusé sur un autre compte, sans LoL, en partie ou pour une entrée inconnue', async () => {
+  const engine = await engineWithMine();
+  await engine.apply();
+  const count = lol.writes.length;
+
+  lol.loggedIn = MAIN;
+  await assert.rejects(engine.putBack('k-alt', 'original'), /le compte dont viennent/);
+  assert.equal(engine.history('k-alt').length, 1, 'historique visible même déconnecté');
+  lol.loggedIn = null;
+  await assert.rejects(engine.putBack('k-alt', 'original'), /n'est pas ouvert/);
+  lol.loggedIn = ALT;
+  lol.phase = 'InProgress';
+  await assert.rejects(engine.putBack('k-alt', 'original'), /en partie/);
+  lol.phase = 'None';
+  await assert.rejects(engine.putBack('k-alt', '2020-01-01T00-00-00-000Z'), /introuvables/);
+  await assert.rejects(engine.putBack('k-alt', '../../state'), /inconnue/);
   assert.equal(lol.writes.length, count);
 });
 
-test('le profil suit les changements du modèle, une fois stables', async () => {
-  const engine = newEngine({ debounceMs: 40 });
-  engine.setModel('k-model');
-  lol.loggedIn = MODEL;
-  await engine.tick();
-  await engine.tick();
-  assert.equal(engine.getState().profileSavedAt, null, 'pas avant le délai');
-  await new Promise(r => setTimeout(r, 60));
-  await engine.tick();
-  assert.equal(engine.profile.settings.game.General.GameMouseSpeed, 55);
-
-  lol.settings().game.General.GameMouseSpeed = 60;
-  await engine.tick();
-  assert.equal(engine.profile.settings.game.General.GameMouseSpeed, 55);
-  await new Promise(r => setTimeout(r, 60));
-  await engine.tick();
-  assert.equal(engine.profile.settings.game.General.GameMouseSpeed, 60);
-  assert.equal(engine.profile.settings.game.General.Width, undefined, 'pas de réglage machine dans le profil');
+test('20 dernières sauvegardes au plus, l\'original jamais réécrit', async () => {
+  const engine = await engineWithMine();
+  const before = copy(lol.settings(ALT));
+  for (let i = 0; i < 24; i++) {
+    lol.settings(ALT).game.HUD.MinimapScale = 10 + i;
+    await engine.apply();
+  }
+  assert.equal(backups().length, 21);
+  const original = read('backups', ALT, 'original.json').settings;
+  assert.equal(original.game.HUD.MinimapScale, 10);
+  assert.deepEqual(original.input, before.input);
+  assert.equal(engine.history('k-alt')[0].id > engine.history('k-alt')[1].id, true, 'plus récente en premier');
+  assert.equal(engine.history('k-alt').at(-1).id, 'original');
 });
 
-test('pas de fuite vers le modèle : attend la stabilisation après une connexion', async () => {
-  const engine = newEngine({ settleMs: 60 });
-  engine.setModel('k-model');
-  // Le client annonce le modèle mais renvoie encore les réglages du compte précédent
-  const real = lol.accounts[MODEL].settings;
-  lol.accounts[MODEL].settings = lol.accounts[ALT].settings;
-  lol.loggedIn = MODEL;
-  await engine.tick();
-  await engine.tick();
-  await engine.tick();
-  assert.equal(engine.getState().profileSavedAt, null);
-  lol.accounts[MODEL].settings = real;
-  await new Promise(r => setTimeout(r, 80));
-  await engine.tick();
-  await engine.tick();
-  assert.equal(engine.profile.settings.game.General.GameMouseSpeed, 55);
-});
+// ---------- Fichiers de la première version ----------
 
-test('compte changé pendant la lecture du modèle : profil inchangé', async () => {
+test('fichiers de la synchro automatique : modèle et sauvegardes repris sans perte', async () => {
+  const profile = { savedAt: '2026-12-29T17:00:00.000Z', settings: copy(lol.settings(MAIN)) };
+  const old = { savedAt: '2026-12-29T17:50:01.123Z', settings: copy(lol.settings(ALT)) };
+  const second = copy(old);
+  second.savedAt = '2026-12-29T18:10:00.000Z';
+  second.settings.input.GameEvents.evtCastSpell1 = '[e]';
+  write({
+    modelKeys: ['k-autre-base', 'k-main'],
+    accounts: { 'k-main': { puuid: MAIN }, 'k-alt': { puuid: ALT, excluded: true, restorePending: true, last: null } }
+  }, 'state.json');
+  write(profile, 'profiles', 'k-main.json');
+  write(old, 'backups', ALT, 'original.json');
+  write(old, 'backups', ALT, '2026-12-29T17-50-01-123Z.json');
+  write(second, 'backups', ALT, '2026-12-29T18-10-00-000Z.json');
+
   const engine = newEngine();
-  engine.setModel('k-model');
-  lol.loggedIn = MODEL;
-  await engine.tick();
-  lol.onRequest = (route) => { if (route.endsWith('/input-settings')) lol.loggedIn = ALT; };
-  await engine.tick();
-  assert.equal(engine.getState().profileSavedAt, null);
-});
+  const { mine } = engine.getState();
+  assert.equal(mine.savedAt, profile.savedAt);
+  assert.equal(mine.riotId, 'Principal#EUW');
 
-test('réponse vide du client : ni profil, ni sauvegarde, ni écriture', async () => {
-  const engine = await engineWithProfile();
-  const before = JSON.stringify(engine.profile);
-  lol.accounts[ALT].settings = { game: {}, input: {} };
-  await engine.tick();
-  assert.equal(lol.writes.length, 0);
-  assert.ok(!fs.existsSync(originalPath()));
+  const history = engine.history('k-alt');
+  assert.deepEqual(history.map(h => h.id), ['2026-12-29T18-10-00-000Z', '2026-12-29T17-50-01-123Z', 'original']);
+  assert.equal(history[0].changes, null, 'changement inconnu : non inventé');
+  assert.deepEqual(history[1].changes.keys, ['Sort 1 : Q → E']);
+  assert.deepEqual(history[2].changes.keys, ['Sort 1 : Q → E']);
 
-  await login(engine, MODEL);
-  lol.accounts[MODEL].settings = { game: {}, input: {} };
-  await engine.tick();
-  await engine.tick();
-  assert.equal(JSON.stringify(engine.profile), before);
-});
-
-for (const [name, set] of [
-  ['client pas prêt', () => { lol.ready = false; }],
-  ['ready introuvable', () => { lol.fail['GET /lol-game-settings/v1/ready'] = 404; }],
-  ['en partie', () => { lol.phase = 'InProgress'; }],
-  ['sélection des champions', () => { lol.phase = 'ChampSelect'; }],
-  ['phase inconnue', () => { lol.phase = null; }]
-]) {
-  test(`${name} : attend, puis applique au retour au calme`, async () => {
-    const engine = await engineWithProfile();
-    set();
-    await engine.tick();
-    assert.equal(lol.writes.length, 0);
-    assert.equal(engine.getState().status, 'waiting');
-    lol.ready = true;
-    lol.fail = {};
-    lol.phase = 'Lobby';
-    await engine.tick();
-    assert.equal(engine.getState().status, 'synced');
-  });
-}
-
-test('partie lancée entre deux écritures : la seconde attend', async () => {
-  const engine = await engineWithProfile();
-  lol.onRequest = (route) => { if (route === PATCH_GAME) lol.phase = 'ChampSelect'; };
-  await engine.tick();
-  assert.deepEqual(lol.writes.map(w => w.route), [PATCH_GAME]);
-  lol.onRequest = null;
-  lol.phase = 'None';
-  await engine.tick();
-  assert.equal(engine.getState().status, 'synced');
-  assert.equal(lol.settings(ALT).input.GameEvents.evtCastSpell1, '[a]');
-});
-
-test('changement de compte pendant une écriture : le suivant n\'est pas touché', async () => {
-  const engine = await engineWithProfile();
-  lol.addAccount('puuid-inconnu', 'Autre#EUW');
-  lol.onRequest = (route) => {
-    // Le compte change juste après la première écriture
-    if (route === 'GET /lol-summoner/v1/current-summoner' && lol.writes.length) lol.loggedIn = 'puuid-inconnu';
-  };
-  await engine.tick();
-  await engine.tick();
-  assert.deepEqual(lol.writes.map(w => [w.puuid, w.route]), [[ALT, PATCH_GAME]]);
-  assert.equal(engine.getState().status, 'unknown-account');
-  assert.equal(notices.length, 0, 'aucun succès annoncé');
-});
-
-test('exclusion décidée pendant une écriture : la suite est annulée', async () => {
-  const engine = await engineWithProfile();
-  lol.onRequest = (route) => { if (route === PATCH_GAME) engine.setExcluded('k-alt', true); };
-  await engine.tick();
-  await engine.tick();
-  assert.deepEqual(lol.writes.map(w => w.route), [PATCH_GAME]);
-  assert.equal(engine.getState().status, 'excluded');
-});
-
-test('exclusion décidée juste avant l\'écriture : rien n\'est écrit', async () => {
-  const engine = await engineWithProfile();
-  lol.onRequest = (route) => { if (route.endsWith('/ready')) engine.setExcluded('k-alt', true); };
-  await engine.tick();
-  assert.equal(lol.writes.length, 0);
-});
-
-test('sauvegarde en échec : rien n\'est écrit', async () => {
-  const engine = await engineWithProfile();
-  // Un fichier à la place du dossier fait échouer la vraie écriture disque
-  fs.writeFileSync(path.join(dir, 'backups'), '');
-  for (let i = 0; i < 5; i++) await engine.tick();
-  assert.equal(lol.writes.length, 0);
-  assert.equal(engine.getState().status, 'error');
-  assert.equal(lastResult(engine), 'backup-failed');
-  assert.deepEqual(notices, [{ type: 'backup-failed', key: 'k-alt' }], 'signalé une seule fois');
-});
-
-test('sauvegarde d\'origine illisible : ni réécrite, ni ignorée', async () => {
-  const engine = await engineWithProfile();
-  fs.mkdirSync(path.dirname(originalPath()), { recursive: true });
-  fs.writeFileSync(originalPath(), '{ abîmé');
-  await engine.tick();
-  assert.equal(lol.writes.length, 0);
-  assert.equal(fs.readFileSync(originalPath(), 'utf-8'), '{ abîmé');
-});
-
-test('valeur refusée par le client : signalée, le reste est appliqué', async () => {
-  const engine = await engineWithProfile();
-  lol.refuse.add('HUD.MinimapScale');
-  await engine.tick();
-  assert.deepEqual(engine.getState().accounts['k-alt'].last.refused, ['HUD.MinimapScale']);
-  assert.equal(notices[0].refused, 1);
-  assert.equal(lol.settings(ALT).game.General.GameMouseSpeed, 55);
-});
-
-test('erreur du client à l\'écriture : trois essais puis arrêt', async () => {
-  const engine = await engineWithProfile();
-  let tries = 0;
-  lol.fail[PATCH_INPUT] = 500;
-  lol.onRequest = (route) => { if (route === PATCH_INPUT) tries++; };
-  for (let i = 0; i < 6; i++) await engine.tick();
-  assert.equal(tries, 3);
-  assert.equal(lastResult(engine), 'failed');
-  assert.ok(!notices.some(n => n.type === 'synced'));
-});
-
-test('client fermé en cours d\'écriture : échec, puis reprise à la connexion suivante', async () => {
-  const engine = await engineWithProfile();
-  let closing;
-  lol.onRequest = (route) => { if (route === PATCH_INPUT) closing = lol.close({ keepLockfile: true }); };
-  await engine.tick();
-  await closing;
-  assert.equal(lastResult(engine), 'failed');
-  await engine.tick();
-  assert.equal(engine.getState().status, 'lol-closed', 'lockfile périmé = client fermé');
-
-  const accounts = lol.accounts;
-  const old = lol;
-  lol = await startFakeLeague();
-  Object.assign(lol, { accounts, loggedIn: ALT });
-  await engine.tick();
-  assert.equal(engine.getState().status, 'synced');
-  await old.dispose().catch(() => fs.rmSync(old.installDir, { recursive: true, force: true }));
-});
-
-test('compte exclu : jamais touché', async () => {
-  const engine = await engineWithProfile();
-  engine.setExcluded('k-alt', true);
-  await engine.tick();
-  assert.equal(lol.writes.length, 0);
-  engine.setExcluded('k-alt', false);
-  await engine.tick();
-  assert.equal(engine.getState().status, 'synced');
-});
-
-test('restauration : réglages d\'origine rendus, compte exclu, original intact', async () => {
-  const engine = await engineWithProfile();
-  const before = structuredClone(lol.settings(ALT));
-  await engine.tick();
-  const original = fs.readFileSync(originalPath(), 'utf-8');
-
-  // Deuxième synchro avec un profil différent : l'original ne bouge pas
-  await login(engine, MODEL);
-  lol.settings().game.General.GameMouseSpeed = 70;
-  await engine.tick();
-  await engine.tick();
-  await login(engine, ALT);
-  await engine.tick();
-  assert.equal(lol.settings(ALT).game.General.GameMouseSpeed, 70);
-  assert.equal(fs.readFileSync(originalPath(), 'utf-8'), original);
-
-  // Demandée compte déconnecté, faite à la connexion suivante
-  lol.loggedIn = null;
-  await engine.tick();
-  engine.requestRestore('k-alt');
-  await engine.tick();
-  assert.equal(engine.getState().accounts['k-alt'].restorePending, true);
+  // Ni la restauration en attente ni l'exclusion n'ont d'effet
   lol.loggedIn = ALT;
   await engine.tick();
-  assert.deepEqual(lol.settings(ALT), before);
-  const { excluded, restorePending } = engine.getState().accounts['k-alt'];
-  assert.deepEqual({ excluded, restorePending }, { excluded: true, restorePending: false });
-
-  await login(engine, ALT);
-  await engine.tick();
-  assert.deepEqual(lol.settings(ALT), before, 'pas réécrasé');
-  assert.equal(fs.readFileSync(originalPath(), 'utf-8'), original);
-});
-
-test('restauration refusée sans sauvegarde ou sur le modèle', async () => {
-  const engine = await engineWithProfile();
-  assert.throws(() => engine.requestRestore('k-alt'), /Aucune sauvegarde/);
-  assert.throws(() => engine.requestRestore('k-model'), /modèle/);
-  assert.throws(() => engine.setExcluded('k-model', true), /modèle/);
-});
-
-test('compte absent de Savana : jamais touché', async () => {
-  const engine = await engineWithProfile();
-  lol.addAccount('puuid-inconnu', 'Autre#EUW');
-  await login(engine, 'puuid-inconnu');
-  await engine.tick();
   assert.equal(lol.writes.length, 0);
-  assert.equal(engine.getState().status, 'unknown-account');
+  await engine.apply();
+  assert.equal(spell1(ALT), '[a]');
+  assert.deepEqual(read('backups', ALT, 'original.json'), old);
+  assert.equal(backups().length, 4);
+  assert.deepEqual(read('state.json').modelKeys, ['k-autre-base', 'k-main']);
+
+  await engine.putBack('k-alt', '2026-12-29T18-10-00-000Z');
+  assert.equal(spell1(ALT), '[e]');
+});
+
+test('fichier abîmé : ignoré ou mis de côté, sans bloquer le reste', async () => {
+  const engine = await engineWithMine();
+  await engine.apply();
+  fs.writeFileSync(path.join(dir, 'state.json'), '{ abîmé');
+  fs.writeFileSync(path.join(dir, 'mine', 'abime.json'), '{');
+  fs.writeFileSync(path.join(dir, 'backups', ALT, '2026-01-01T00-00-00-000Z.json'), '');
+  const next = newEngine();
+  assert.equal(next.getState().mine.riotId, 'Principal#EUW');
+  assert.ok(fs.existsSync(path.join(dir, 'state.corrupt.json')));
+  await next.tick();
+  assert.deepEqual(next.history('k-alt').map(h => h.id), ['original']);
+});
+
+// ---------- Plusieurs bases, plusieurs comptes ----------
+
+test('deux bases Savana : chacune ses réglages et ses comptes', async () => {
+  const other = [{ key: 'autre-alt', puuid: null, riotId: 'Secondaire#EUW' }];
+  const engine = await engineWithMine();
+  await engine.apply();
+
+  const engine2 = newEngine({}, other);
+  assert.equal(engine2.getState().mine, null);
+  await assert.rejects(engine2.apply(), /Enregistre d'abord/);
+  lol.settings(ALT).input.GameEvents.evtCastSpell1 = '[t]';
+  await engine2.save();
+  assert.deepEqual(engine2.history('k-alt'), [], 'compte d\'une autre base');
+
+  assert.equal(newEngine().getState().mine.riotId, 'Principal#EUW');
+  assert.equal(newEngine({}, other).getState().mine.riotId, 'secondaire#euw');
+  assert.deepEqual(Object.keys(read('state.json').accounts).sort(), ['autre-alt', 'k-alt', 'k-main']);
+});
+
+test('modèle enregistré par une autre base avec la première version : pas repris', () => {
+  write({ modelKeys: ['k-autre-base'], accounts: {} }, 'state.json');
+  write({ savedAt: '2026-12-29T17:00:00.000Z', settings: lol.settings(MAIN) }, 'profiles', 'k-autre-base.json');
+  assert.equal(newEngine().getState().mine, null);
+  assert.ok(fs.existsSync(path.join(dir, 'profiles', 'k-autre-base.json')));
+});
+
+test('« Mes réglages » survivent à la suppression du compte dont ils viennent', async () => {
+  const engine = await engineWithMine();
+  engine.setAccounts([ACCOUNTS[1]]);
+  engine.setAccounts([ACCOUNTS[1], { key: 'k-nouveau', puuid: null, riotId: 'Nouveau#EUW' }]);
+  engine.setAccounts([{ key: 'k-nouveau', puuid: null, riotId: 'Nouveau#EUW' }]);
+  assert.equal(engine.getState().mine.riotId, 'Principal#EUW');
 });
 
 test('PUUID différents : lien par Riot ID, conservé après un changement de pseudo', async () => {
-  const engine = await engineWithProfile();
-  await engine.tick();
-  assert.equal(engine.getState().connected.key, 'k-alt');
-  lol.accounts[ALT].riotId = 'NouveauPseudo#EUW';
-  await login(engine, ALT);
-  await engine.tick();
-  assert.equal(engine.getState().connected.key, 'k-alt');
-});
-
-test('changer de modèle : l\'ancien profil n\'est plus appliqué', async () => {
-  const engine = await engineWithProfile();
-  engine.setModel('k-alt');
-  await login(engine, MODEL);
-  await engine.tick();
-  assert.equal(engine.getState().status, 'no-profile');
-  assert.equal(lol.writes.length, 0);
-});
-
-test('supprimer le compte modèle de Savana arrête tout, les sauvegardes restent', async () => {
-  const engine = await engineWithProfile();
-  await engine.tick();
-  engine.forgetAccount('k-model');
-  engine.forgetAccount('k-alt');
-  lol.writes.length = 0;
-  await login(engine, ALT);
-  await engine.tick();
-  assert.equal(engine.getState().modelKey, null);
-  assert.equal(lol.writes.length, 0);
-  assert.ok(fs.existsSync(originalPath()));
-});
-
-// Le dossier lol-settings est partagé entre version de dev, version installée et
-// utilisateurs Savana, dont les bases (donc les clés de compte) diffèrent.
-const OTHER_BASE = [
-  { key: 'p-model', puuid: MODEL, riotId: 'Modele#EUW' },
-  { key: 'p-alt', puuid: ALT, riotId: 'Secondaire#EUW' }
-];
-
-test('modèle choisi dans une autre base : rien n\'est lu ni écrit, le choix de l\'autre base reste', async () => {
-  await engineWithProfile();
-  lol.settings(MODEL).game.General.GameMouseSpeed = 77;
-
-  const other = newEngine({}, OTHER_BASE);
-  let requests = 0;
-  lol.onRequest = () => { requests++; };
-  for (const puuid of [ALT, MODEL]) {
-    await login(other, puuid);
-    await other.tick();
-    await other.tick();
-  }
-  assert.equal(requests, 0);
-  assert.equal(lol.writes.length, 0);
-  assert.equal(lol.settings(MODEL).game.General.GameMouseSpeed, 77);
-  const { modelKey, profileSavedAt, status, accounts } = other.getState();
-  assert.deepEqual({ modelKey, profileSavedAt, status, accounts },
-    { modelKey: null, profileSavedAt: null, status: 'idle', accounts: {} });
-
-  const first = newEngine();
-  assert.equal(first.getState().modelKey, 'k-model');
-  assert.ok(first.getState().profileSavedAt);
-});
-
-test('chaque base garde son modèle et son profil', async () => {
-  await engineWithProfile();
-  const other = newEngine({}, OTHER_BASE);
-  other.setModel('p-alt');
-  await other.tick();
-  await other.tick();
-  assert.ok(other.getState().profileSavedAt);
-  other.setModel(null);
-
-  const first = newEngine();
-  assert.equal(first.getState().modelKey, 'k-model');
-  assert.equal(first.profile.settings.game.General.GameMouseSpeed, 55);
-  assert.equal(newEngine({}, OTHER_BASE).getState().modelKey, null);
-});
-
-test('deux Savana ouverts en même temps : aucun n\'efface les choix de l\'autre', async () => {
-  const first = newEngine();
-  const other = newEngine({}, OTHER_BASE);
-  first.setModel('k-model');
-  other.setModel('p-model');
-  other.setExcluded('p-alt', true);
-  first.setExcluded('k-alt', true);
-  assert.equal(newEngine().getState().modelKey, 'k-model');
-  const again = newEngine({}, OTHER_BASE).getState();
-  assert.equal(again.modelKey, 'p-model');
-  assert.equal(again.accounts['p-alt'].excluded, true);
-});
-
-test('exclu ou restauré dans une base : pas réécrit par une autre sans modèle', async () => {
-  const engine = await engineWithProfile();
-  const before = structuredClone(lol.settings(ALT));
-  await engine.tick();
-  engine.requestRestore('k-alt');
-
-  // Restauration encore en attente : elle appartient à la première base
-  lol.writes.length = 0;
-  const other = newEngine({}, OTHER_BASE);
-  await login(other, ALT);
-  await other.tick();
-  assert.equal(lol.writes.length, 0);
-  assert.equal(other.getState().status, 'idle');
-
-  await login(engine, ALT);
-  await engine.tick();
-  assert.deepEqual(lol.settings(ALT), before);
-  await login(other, ALT);
-  await other.tick();
-  assert.deepEqual(lol.settings(ALT), before);
-});
-
-test('restauration sans modèle : faite pour un compte de la liste, seul touché', async () => {
-  const engine = await engineWithProfile();
-  const before = structuredClone(lol.settings(ALT));
-  await engine.tick();
-  engine.setModel(null);
-  engine.requestRestore('k-alt');
-  lol.writes.length = 0;
-  await login(engine, MODEL);
-  await engine.tick();
-  assert.equal(lol.writes.length, 0);
-  assert.equal(engine.getState().status, 'idle');
-  await login(engine, ALT);
-  await engine.tick();
-  assert.deepEqual(lol.settings(ALT), before);
-});
-
-test('choix refusés pour un compte hors de la liste', async () => {
-  const engine = await engineWithProfile();
-  await engine.tick();
-  engine.setAccounts(OTHER_BASE);
-  assert.throws(() => engine.requestRestore('k-alt'), /absent/);
-  assert.throws(() => engine.setExcluded('k-alt', true), /absent/);
-  assert.throws(() => engine.setModel('k-model'), /absent/);
-});
-
-for (const step of ['GET /lol-game-settings/v1/input-settings', PATCH_GAME]) {
-  test(`modèle retiré de la liste pendant ${step} : la suite est annulée`, async () => {
-    const engine = await engineWithProfile();
-    lol.onRequest = (route) => { if (route === step) engine.setAccounts([ACCOUNTS[1]]); };
-    await engine.tick();
-    lol.onRequest = null;
-    await engine.tick();
-    assert.deepEqual(lol.writes.map(w => w.route), step === PATCH_GAME ? [PATCH_GAME] : []);
-    assert.equal(engine.getState().status, 'idle');
-
-    // De retour dans la liste : la synchro reprend
-    engine.setAccounts(ACCOUNTS);
-    await engine.tick();
-    assert.equal(engine.getState().status, 'synced');
-    assert.equal(lol.settings(ALT).input.GameEvents.evtCastSpell1, '[a]');
-  });
-}
-
-test('modèle retiré de la liste pendant sa lecture : profil inchangé', async () => {
-  const engine = await engineWithProfile();
-  await login(engine, MODEL);
-  lol.settings().game.General.GameMouseSpeed = 77;
-  await engine.tick();
-  lol.onRequest = (route) => { if (route.startsWith('GET /lol-game-settings/v1/game')) engine.setAccounts([ACCOUNTS[1]]); };
-  await engine.tick();
-  lol.onRequest = null;
-  engine.setAccounts(ACCOUNTS);
-  assert.equal(engine.profile.settings.game.General.GameMouseSpeed, 55);
-});
-
-test('PersistedSettings.json en lecture seule : signalé, reprise une fois corrigé', async () => {
-  const engine = await engineWithProfile();
-  const file = path.join(lol.installDir, 'Config', 'PersistedSettings.json');
-  fs.chmodSync(file, 0o444);
-  await engine.tick();
-  assert.equal(engine.getState().readOnlyFile, file);
-  assert.equal(engine.getState().status, 'read-only');
-  assert.equal(lol.writes.length, 0);
-  fs.chmodSync(file, 0o644);
-  await engine.tick();
-  assert.equal(engine.getState().status, 'synced');
-});
-
-test('choix conservés après redémarrage ; état illisible = aucune écriture', async () => {
-  const engine = await engineWithProfile();
-  await engine.tick();
-  const again = newEngine();
-  assert.equal(again.getState().modelKey, 'k-model');
-  assert.ok(again.getState().profileSavedAt);
-
-  fs.writeFileSync(path.join(dir, 'state.json'), '{ abîmé');
-  lol.writes.length = 0;
-  const broken = newEngine();
-  await broken.tick();
-  assert.equal(broken.getState().modelKey, null);
-  assert.equal(lol.writes.length, 0);
-  assert.ok(fs.existsSync(path.join(dir, 'state.corrupt.json')));
-});
-
-test('dix sauvegardes récentes au plus', async () => {
-  const store = createStore(dir);
-  for (let i = 0; i < 14; i++) {
-    store.saveRecent(ALT, { i });
-    await new Promise(r => setTimeout(r, 2));
-  }
-  const files = fs.readdirSync(path.join(dir, 'backups', ALT)).sort();
-  assert.equal(files.length, 10);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'backups', ALT, files.at(-1)))).settings.i, 13);
-});
-
-test('boucle réelle : start synchronise seule, stop arrête tout', async () => {
-  const engine = await engineWithProfile({ pollMs: 10 });
-  engine.start();
-  const deadline = Date.now() + 3000;
-  while (engine.getState().status !== 'synced' && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
-  engine.stop();
-  await engine.ticking;
-  assert.equal(engine.getState().status, 'synced');
+  const engine = await engineWithMine();
+  await engine.apply();
+  lol.accounts[ALT].riotId = 'Renomme#EUW';
+  const next = newEngine();
+  await next.tick();
+  assert.equal(next.getState().connected.key, 'k-alt');
+  assert.equal(next.history('k-alt').length, 1);
 });
 
 test('certificat autosigné en HTTPS, comme le vrai client', async (t) => {
@@ -601,7 +520,6 @@ test('certificat autosigné en HTTPS, comme le vrai client', async (t) => {
     tls: { key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: fs.readFileSync(path.join(certDir, 'cert.pem')) }
   });
   lol.accounts = accounts;
-  const engine = await engineWithProfile();
-  await engine.tick();
-  assert.equal(engine.getState().status, 'synced');
+  const engine = await engineWithMine();
+  assert.equal((await engine.apply()).type, 'written');
 });

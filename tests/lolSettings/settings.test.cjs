@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { settingsOf } = require('./fakeLcu.cjs');
-const { buildPatch, filterPortable, findRefused } = require('../../electron/lolSettings/settings.cjs');
+const { buildPatch, filterPortable, describeChanges, patchKeys } = require('../../electron/lolSettings/settings.cjs');
 const { candidateInstallDirs, readLockfile } = require('../../electron/lolSettings/leagueClient.cjs');
 
 test('graphismes et réglages de la machine sont écartés', () => {
@@ -34,9 +34,26 @@ test('un raccourci TFT ou replay ne prend pas la touche d\'un raccourci de jeu',
   assert.deepEqual(buildPatch(wanted, settingsOf()).input, { GameEvents: { evtTFTReroll: '[F9]' } });
 });
 
-test('valeurs non gardées repérées, arrondis tolérés', () => {
-  const patch = { game: { HUD: { a: 0.3, b: 2 } }, input: {} };
-  assert.deepEqual(findRefused(patch, { game: { HUD: { a: 0.30000001, b: 1 } }, input: {} }), ['HUD.b']);
+test('arrondis tolérés, vraies différences listées', () => {
+  const patch = buildPatch(settingsOf({ HUD: { a: 0.3, b: 2 } }), settingsOf({ HUD: { a: 0.30000001, b: 1 } }));
+  assert.deepEqual(patchKeys(patch), ['HUD.b']);
+});
+
+test('changements en clair', () => {
+  const before = settingsOf({ GameEvents: { evtUseItem1: '[1]', evtToggleMinionHealthBars: '' } });
+  const wanted = settingsOf({
+    HUD: { MinimapScale: 3 },
+    GameEvents: { evtCastSpell1: '[Shift][a],[Button 4]', evtUseItem1: '[<Unbound>]', evtToggleMinionHealthBars: '[Space]', evtCastAvatarSpell1: '[d]' }
+  });
+  assert.deepEqual(describeChanges(before, buildPatch(wanted, before)), {
+    count: 5,
+    keys: [
+      'Sort 1 : Q → Maj+A ou Bouton 4',
+      'Objet 1 : 1 → aucune',
+      'Toggle Minion Health Bars : aucune → Espace',
+      "Sort d'invocateur 1 : par défaut → D"
+    ]
+  });
 });
 
 test('dossier de LoL trouvé via les fichiers de Riot, lockfile incomplet ignoré', (t) => {
