@@ -282,16 +282,23 @@ async function signOut() {
 const redoOne = async (account, position, total) => {
   const label = `[${position}/${total}] ${accountName(account)}`; // la barre d'état en tire l'avancement
   let loggedIn = false;
-  if (account.hasSession) {
-    const res = await desktop.loadSessionRiotOnly(account.SessionKey, { timeout: 25000, label });
-    if (!stopped && res.success && res.clientStarted) loggedIn = (await desktop.checkRiotLogin()).loggedIn;
+  let intro = '';
+  const res = account.hasSession
+    ? await desktop.loadSessionRiotOnly(account.SessionKey, { timeout: 25000, label })
+    : { success: false, error: 'no-session' };
+  if (stopped) return 'stopped';
+  if (res.success) {
+    loggedIn = res.clientStarted && (await desktop.checkRiotLogin()).loggedIn;
+    if (!res.clientStarted) intro = 'Riot met du temps à s\'ouvrir. S\'il ne s\'affiche pas, passe ce compte.';
+  } else if (res.error === 'no-session') {
+    await openRiotOnly(); // session absente ou illisible
   } else {
-    await openRiotOnly();
+    throw new Error(res.error || 'Riot ne s\'ouvre pas');
   }
   if (stopped) return 'stopped';
 
   if (!loggedIn) {
-    const action = await askManualLogin(account, { title: `Compte ${position} sur ${total} : ${accountName(account)}`, cancelText: 'Passer ce compte', thirdText: 'Tout arrêter' });
+    const action = await askManualLogin(account, { title: `Compte ${position} sur ${total} : ${accountName(account)}`, intro, cancelText: 'Passer ce compte', thirdText: 'Tout arrêter' });
     if (stopped || action === 'third') return 'stopped';
     if (action !== 'confirm') return 'skipped';
   }
@@ -319,7 +326,8 @@ async function redoAllSessions() {
   const list = [...accounts.value];
   const count = { saved: 0, skipped: 0 };
   const failures = [];
-  let startedLoggedIn = false;
+  const problems = []; // ce qui a échoué en dehors des comptes
+  let toPutBack = false;
   let alreadyDone = null;
 
   try {
@@ -327,8 +335,9 @@ async function redoAllSessions() {
     try {
       const login = await readRiotLogin();
       if (login.loggedIn) {
-        startedLoggedIn = true;
-        await desktop.backupRiotSession();
+        const backup = await desktop.backupRiotSession();
+        toPutBack = backup.success;
+        if (!backup.success) problems.push(`Le compte connecté au départ n'est pas remis : ${backup.error || 'erreur inconnue'}`);
         const account = list.find(a => a.id === login.account?.id);
         if (account) {
           await storeSession(account);
@@ -337,7 +346,7 @@ async function redoAllSessions() {
         }
       }
     } catch (err) {
-      console.error('Compte connecté non enregistré :', err);
+      console.error('Compte connecté non enregistré, repris avec les autres :', err);
     }
 
     for (const [i, account] of list.entries()) {
@@ -355,7 +364,10 @@ async function redoAllSessions() {
     }
 
     desktop.updateLaunchStatus({ status: 'idle' });
-    if (startedLoggedIn) await desktop.restoreRiotSession().catch(err => console.error('Session de départ non remise :', err));
+    if (toPutBack) {
+      const back = await desktop.restoreRiotSession().catch(err => ({ success: false, error: err.message }));
+      if (!back.success) problems.push(`Compte connecté au départ non remis : ${back.error || 'erreur inconnue'}`);
+    }
   } finally {
     redoingAll.value = false;
   }
@@ -364,7 +376,8 @@ async function redoAllSessions() {
   const parts = [`enregistrées : ${count.saved}`];
   if (count.skipped) parts.push(`passées : ${count.skipped}`);
   if (failures.length) parts.push(`en échec : ${failures.length}`);
-  showToast([`${stopped ? 'Arrêté' : 'Terminé'}. Sessions ${parts.join(', ')}`, ...failures].join('\n'), failures.length ? 'error' : 'success');
+  const errors = [...failures, ...problems];
+  showToast([`${stopped ? 'Arrêté' : 'Terminé'}. Sessions ${parts.join(', ')}`, ...errors].join('\n'), errors.length ? 'error' : 'success');
 }
 
 /** Arrête la série après l'étape en cours. */

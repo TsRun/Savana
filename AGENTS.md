@@ -68,6 +68,7 @@ Three processes work together:
 
 `electron/riotLaunch.cjs` decides, without touching Windows itself (`main.cjs` gives it `riotTokens.cjs` for processes and `riotLogin.cjs` for the login state): close Riot and check it is closed, inject the session, launch, then ask Riot again until LoL is really open.
 
+- `electron/riotSession.cjs` handles Riot's active session file (write, erase, put back) and opens Riot without LoL. Each operation throws when it did not work, and the interface says so.
 - LoL is open when its window process (`LeagueClientUx.exe`) stays up, never on `LeagueClient.exe` alone.
 - `load-session` and `open-league` return `{ success, opened, reason }`. Success is only announced on `opened`; `session-refused` leads to a manual login, then `open-league`.
 - Every account switch opens LoL. Only "Refaire toutes les sessions" (`load-session-riot-only`) stops at Riot.

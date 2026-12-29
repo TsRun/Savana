@@ -190,3 +190,43 @@ test('compte supprimé : ce qui n\'a pas pu être effacé du disque est dit', as
     assert.match(ui.toasts().at(-1), expected);
   }
 });
+
+/** « Refaire toutes les sessions », Zephyr déjà connecté au départ, l'autre compte à faire. */
+const redoAll = async (desktop) => {
+  const ui = await setup({ riot: { riotId: 'Zephyr#EUW' }, desktop });
+  const done = ui.sessions.redoAllSessions();
+  await ui.reply('confirm');
+  return { ...ui, done };
+};
+
+test('« Refaire toutes les sessions » : compte de départ non mis de côté ou non remis, dit dans le bilan', async () => {
+  const failed = () => ({ success: false, error: 'fichier utilisé' });
+  for (const [desktop, expected] of [[{ backupRiotSession: failed }, /n'est pas remis : fichier utilisé/], [{ restoreRiotSession: failed }, /non remis : fichier utilisé/]]) {
+    const ui = await redoAll({ ...desktop, loadSessionRiotOnly: () => ({ success: false, error: 'x' }) });
+    await ui.done;
+    assert.match(ui.toasts().at(-1), /^error: Terminé/);
+    assert.match(ui.toasts().at(-1), expected);
+    // Sans copie faite aujourd'hui, une ancienne ne doit pas être remise à sa place
+    assert.equal(ui.calls.includes('restoreRiotSession'), !desktop.backupRiotSession);
+  }
+});
+
+test('« Refaire toutes les sessions » : Riot ne se lance pas, une erreur au lieu de la fenêtre de connexion', async () => {
+  const ui = await redoAll({ loadSessionRiotOnly: () => ({ success: false, error: 'Riot Client introuvable' }) });
+  await Promise.race([ui.done, new Promise(resolve => setTimeout(resolve, 1500))]);
+  assert.equal(ui.dialog.value, null);
+  assert.match(ui.toasts().at(-1), /Autre : Riot Client introuvable/);
+});
+
+test('« Refaire toutes les sessions » : session illisible, Riot est ouvert avant de demander la connexion', async () => {
+  const ui = await redoAll({ loadSessionRiotOnly: () => ({ success: false, error: 'no-session' }) });
+  assert.match(await ui.reply('cancel'), /Compte 2 sur 2/);
+  assert.ok(ui.calls.includes('launchRiotOnly'));
+  await ui.done;
+});
+
+test('« Refaire toutes les sessions » : Riot tarde à s\'afficher, la fenêtre le dit', async () => {
+  const ui = await redoAll({ loadSessionRiotOnly: () => ({ success: true, clientStarted: false }) });
+  assert.match(await ui.reply('cancel'), /Riot met du temps à s'ouvrir/);
+  await ui.done;
+});
