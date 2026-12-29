@@ -92,7 +92,7 @@ async function moveAccount(id, targetId) {
 /** Chargés à la demande, jamais envoyés avec la liste. */
 const fetchCredentials = (id) => request(`/smurfs/${id}/credentials`);
 
-/** `password` absent : le backend garde celui qu'il a. */
+/** Un champ absent : le backend garde celui qu'il a. */
 const saveCredentials = (id, { username, password }) =>
   request(`/smurfs/${id}/credentials`, { method: 'PUT', body: { username, password } });
 

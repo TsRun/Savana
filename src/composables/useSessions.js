@@ -110,8 +110,11 @@ const askManualLogin = async (account, { title, intro = '', cancelText, thirdTex
   const password = data.password.trim();
   if (username !== before.username || password !== before.password) {
     try {
-      // Mot de passe non chargé et laissé vide : on ne l'écrase pas
-      await saveCredentials(account.id, { username, password: current || password ? password : undefined });
+      // Seulement ce qui a changé : un champ non chargé et laissé vide n'écrase rien
+      await saveCredentials(account.id, {
+        username: username !== before.username ? username : undefined,
+        password: password !== before.password ? password : undefined
+      });
     } catch (err) {
       showToast(`Identifiants non enregistrés : ${err.message}`, 'error');
     }

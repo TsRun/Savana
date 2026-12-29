@@ -4,7 +4,9 @@ import fs from 'fs';
 import { config } from '../config.js';
 import { sqliteTime } from '../utils/sqliteTime.js';
 import { openDatabase, writeFlushed } from './dbFile.js';
-import { encrypt, decrypt, isEncrypted, encryptWithPassword, decryptWithPassword } from '../utils/crypto.js';
+import { encrypt, decrypt, isEncrypted, isUnreadable, readKey, encryptWithPassword, decryptWithPassword } from '../utils/crypto.js';
+
+const SECRETS = ['username', 'password']; // colonnes chiffrées de smurfs
 
 let db = null;
 let SQL = null;
@@ -58,6 +60,7 @@ async function initConnection() {
  * Initialise la base de données avec les tables nécessaires
  */
 export async function initDb() {
+  readKey(); // une clé qui ne sert pas arrête tout avant la moindre écriture
   await initConnection();
 
   // Table des utilisateurs
@@ -431,6 +434,7 @@ export function getUserSmurfs(userId) {
     ...smurf,
     username: decrypt(smurf.username),
     password: decrypt(smurf.password),
+    unreadable: SECRETS.filter(name => isUnreadable(smurf[name])),
     stats_json: smurf.stats_json ? JSON.parse(smurf.stats_json) : {}
   }));
 }
@@ -541,6 +545,7 @@ export function getSmurfById(smurfId) {
   });
 
   // Déchiffrer les secrets
+  smurf.unreadable = SECRETS.filter(name => isUnreadable(smurf[name]));
   if ('username' in smurf) smurf.username = decrypt(smurf.username);
   if ('password' in smurf) smurf.password = decrypt(smurf.password);
   return smurf;
@@ -549,11 +554,18 @@ export function getSmurfById(smurfId) {
 /**
  * Met à jour les identifiants d'un smurf
  */
-export function updateSmurfCredentials(smurfId, username, password) {
-  db.run('UPDATE smurfs SET username = ?, password = ? WHERE id = ?', [encrypt(username), encrypt(password), smurfId]);
-  const changes = db.getRowsModified();
+export function updateSmurfCredentials(smurfId, credentials) {
+  const rows = db.exec('SELECT username, password FROM smurfs WHERE id = ?', [smurfId]);
+  if (!rows.length) return false;
+  const saved = Object.fromEntries(SECRETS.map((name, i) => [name, rows[0].values[0][i]]));
+  const next = SECRETS.map(name => {
+    const value = credentials[name];
+    if (value === undefined || (!value && isUnreadable(saved[name]))) return saved[name];
+    return encrypt(value || '');
+  });
+  db.run('UPDATE smurfs SET username = ?, password = ? WHERE id = ?', [...next, smurfId]);
   saveDatabase();
-  return changes > 0;
+  return true;
 }
 
 /**
@@ -782,7 +794,12 @@ const SMURF_EXPORT_FIELDS = [
  */
 export function exportUserData(userId, password) {
   const secrets = {};
-  const smurfs = getUserSmurfs(userId).map(s => {
+  const accounts = getUserSmurfs(userId);
+  const unreadable = accounts.filter(s => s.unreadable.length).map(s => s.pseudo);
+  if (unreadable.length) {
+    throw new Error(`les identifiants de ${unreadable.join(', ')} sont illisibles sur ce PC et manqueraient dans le fichier. Saisis-les à nouveau, puis recommence.`);
+  }
+  const smurfs = accounts.map(s => {
     const out = {};
     for (const f of SMURF_EXPORT_FIELDS) out[f] = s[f] !== undefined ? s[f] : null;
     secrets[s.puuid] = { username: s.username || '', password: s.password || '' };

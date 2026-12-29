@@ -9,6 +9,7 @@ const { createRiotLauncher } = require('./riotLaunch.cjs');
 const { readRiotLogin, readRiotAccount } = require('./riotLogin.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
 const { createNotes } = require('./notes.cjs');
+const { resolveDbKey } = require('./dbKey.cjs');
 const { createBackend } = require('./backend.cjs');
 const { holdSingleInstance } = require('./singleInstance.cjs');
 const { autoUpdater } = require('electron-updater');
@@ -136,44 +137,6 @@ function createWindow() {
   });
 }
 
-// Clé de chiffrement de la base, scellée par le coffre Windows (DPAPI).
-// Migration : une ancienne `.savana_key` en clair est scellée puis supprimée,
-// seulement après avoir vérifié que la version scellée se relit bien.
-// Renvoie la clé hex, ou null pour laisser le backend utiliser le fichier en clair.
-function resolveDbKey() {
-  if (!canUseSafeStorage()) return null;
-  const dir = app.getPath('userData');
-  const plainPath = path.join(dir, '.savana_key');
-  const sealedPath = path.join(dir, '.savana_key.sealed');
-  const isKey = (hex) => /^[0-9a-f]{64}$/i.test(hex || '');
-  try {
-    const plain = fs.existsSync(plainPath) ? fs.readFileSync(plainPath, 'utf8').trim() : null;
-
-    if (fs.existsSync(sealedPath)) {
-      const sealed = safeStorage.decryptString(fs.readFileSync(sealedPath)).trim();
-      if (!isKey(sealed)) throw new Error('clé scellée invalide');
-      if (plain === sealed) fs.rmSync(plainPath, { force: true });
-      else if (plain) console.warn('[Key] .savana_key différente de la clé scellée : conservée pour récupération manuelle');
-      return sealed;
-    }
-
-    const key = plain || require('crypto').randomBytes(32).toString('hex');
-    if (!isKey(key)) throw new Error('.savana_key invalide');
-    const tmp = sealedPath + '.tmp';
-    fs.writeFileSync(tmp, safeStorage.encryptString(key));
-    fs.renameSync(tmp, sealedPath);
-    if (safeStorage.decryptString(fs.readFileSync(sealedPath)).trim() !== key) {
-      throw new Error('vérification de la clé scellée échouée');
-    }
-    if (plain) fs.rmSync(plainPath, { force: true });
-    console.log('[Key] Clé de chiffrement scellée (DPAPI)');
-    return key;
-  } catch (e) {
-    console.error('[Key] Clé scellée indisponible, repli sur .savana_key:', e.message);
-    return null;
-  }
-}
-
 function launchBackend(extraEnv) {
   const isDev = !app.isPackaged;
   // En Dev: server/server.js ; En Prod: resources/backend/server.mjs (bundlé)
@@ -183,7 +146,7 @@ function launchBackend(extraEnv) {
   console.log('[Backend] Script:', serverPath);
 
   const env = { ...process.env, ...extraEnv, ELECTRON_MODE: 'true', USER_DATA_PATH: app.getPath('userData') };
-  const dbKey = resolveDbKey();
+  const dbKey = resolveDbKey({ dir: app.getPath('userData'), safeStorage });
   if (dbKey) env.SAVANA_DB_KEY = dbKey;
 
   const child = fork(serverPath, [], {

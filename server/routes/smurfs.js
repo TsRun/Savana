@@ -49,7 +49,7 @@ router.get('/', requireAuth, (req, res) => {
       Pseudo: smurf.pseudo,
       UserName: smurf.username,
       // Le mot de passe n'est jamais envoyé avec la liste : voir GET /:id/credentials
-      HasPassword: !!smurf.password,
+      HasPassword: !!smurf.password || smurf.unreadable.includes('password'),
       Elo_SoloQ: smurf.soloq_tier ? {
         tier: smurf.soloq_tier,
         rank: smurf.soloq_rank,
@@ -132,6 +132,9 @@ router.get('/:id/credentials', requireAuth, (req, res) => {
   if (!smurf || smurf.user_id !== userId) {
     return res.status(404).json({ error: 'Smurf non trouvé' });
   }
+  if (smurf.unreadable.length) {
+    return res.status(409).json({ error: 'ces identifiants ont été enregistrés avec une autre clé. Saisis-les à nouveau.' });
+  }
   res.set('Cache-Control', 'no-store');
   res.json({ username: smurf.username || '', password: smurf.password || '' });
 });
@@ -150,11 +153,7 @@ router.put('/:id/credentials', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'Smurf non trouvé' });
   }
 
-  db.updateSmurfCredentials(
-    smurfId,
-    username === undefined ? (smurf.username || '') : (username || ''),
-    password === undefined ? (smurf.password || '') : (password || '')
-  );
+  db.updateSmurfCredentials(smurfId, { username, password });
   res.json({ success: true });
 });
 

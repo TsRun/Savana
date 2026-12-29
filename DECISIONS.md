@@ -130,3 +130,9 @@
 
 - **Question** : importer un ancien export effaçait des identifiants, remplaçait des rangs récents, et créait des doublons si la clé Riot API avait changé.
 - **Choix** : pour un compte ou un ami déjà connu, le rang et les stats du fichier ne sont pris que s'ils sont plus récents. Un identifiant du fichier remplace l'actuel, sauf s'il est vide. L'ordre de la liste ne change pas, les nouveaux comptes vont à la fin. Si l'import échoue, rien n'est changé.
+
+## 2026-12-29 : une clé illisible arrête Savana
+
+- **Question** : quand Windows n'ouvrait pas la clé scellée, Savana en créait une autre. Les identifiants semblaient vides, et pouvaient être effacés pour de bon.
+- **Choix** : Savana ne démarre pas, explique pourquoi et propose de réessayer. Aucune clé n'est créée si une clé scellée existe. Si Windows a été réinstallé, le message dit quel fichier déplacer pour repartir avec les comptes, sans les identifiants.
+- **Un identifiant illisible** est signalé, gardé tel quel tant qu'il n'est pas saisi à nouveau, et bloque l'export, qui serait incomplet.

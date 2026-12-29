@@ -169,7 +169,7 @@ const save = async () => {
   try {
     if (usernameChanged.value || passwordChanged.value) {
       await saveCredentials(props.account.id, {
-        username: username.value.trim(),
+        username: usernameChanged.value ? username.value.trim() : undefined,
         password: passwordChanged.value ? typed.value.password.trim() : undefined
       });
       if (passwordChanged.value) loaded.value = typed.value.password.trim();
