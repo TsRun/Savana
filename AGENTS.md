@@ -38,7 +38,7 @@ node server/scripts/cleanup_ranks.js   # Wipe all local rank data
 
 Three processes work together:
 
-1. **Electron main** (`electron/main.cjs`): Forks the backend as a child process, creates a frameless BrowserWindow, handles IPC for window controls, clipboard, and all Riot Client operations (session save/load/delete, credential injection).
+1. **Electron main** (`electron/main.cjs`): Forks the backend as a child process, creates a frameless BrowserWindow, allows a single installed instance (`singleInstance.cjs`, each one keeps the whole DB in memory; dev may run beside it), handles IPC for window controls, clipboard, and all Riot Client operations (session save/load/delete, credential injection).
 
 2. **Express backend** (`server/server.js`): Runs on port 3000 (dev) or a dynamic port (prod). Uses sql.js for SQLite with file persistence. In production, sends its port to Electron via `process.send({ type: 'PORT', port })` and serves the Vue frontend as static files. Routes: `auth`, `smurfs`, `friends`, `preferences`, `settings`, `data`, `riotClient`.
 

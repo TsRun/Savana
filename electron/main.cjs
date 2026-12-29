@@ -9,6 +9,7 @@ const { createRiotLauncher } = require('./riotLaunch.cjs');
 const { readRiotLogin, readRiotAccount } = require('./riotLogin.cjs');
 const { setupLolSettings } = require('./lolSettings/index.cjs');
 const { createNotes } = require('./notes.cjs');
+const { holdSingleInstance } = require('./singleInstance.cjs');
 const { autoUpdater } = require('electron-updater');
 
 const execAsync = promisify(exec);
@@ -17,6 +18,8 @@ let backendPort = null;
 let mainWindow;
 let serverProcess;
 let lolSettings;
+
+const alone = holdSingleInstance(app, () => mainWindow);
 
 // =====================================================
 // PERFORMANCE FLAGS (Windows)
@@ -786,6 +789,7 @@ ipcMain.handle('restore-riot-session', async () => {
 });
 
 app.whenReady().then(() => {
+  if (!alone) return;
   sealLegacySessions();
   lolSettings = setupLolSettings({
     ipcMain,

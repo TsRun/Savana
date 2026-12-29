@@ -114,3 +114,8 @@
 - **Question** : une session pouvait être enregistrée sous le mauvais compte, ou remplacée alors que personne n'était connecté.
 - **Choix** : personne de connecté, ou un autre compte de Savana connecté : refus, la session existante reste. Compte que Savana ne reconnaît pas : elle montre le pseudo connecté et le compte visé, puis demande. Dans « Refaire toutes les sessions », elle ne l'enregistre pas et le dit dans le bilan.
 - **Pourquoi demander au lieu de refuser** : un pseudo changé depuis peu, sans clé Riot API valide, rend un compte légitime impossible à reconnaître.
+
+## 2026-12-29 : une seule Savana ouverte à la fois
+
+- **Question** : lancée deux fois, chaque fenêtre gardait sa copie de la base, et la dernière à écrire effaçait les changements de l'autre.
+- **Choix** : un second lancement ramène la fenêtre déjà ouverte au premier plan. La version de développement, qui a sa propre base, peut tourner à côté.
