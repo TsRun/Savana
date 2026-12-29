@@ -1,399 +1,101 @@
 <template>
-  <div v-if="isOpen" class="tour-overlay">
-    <div 
-      class="tour-highlight" 
-      :style="highlightStyle"
-    ></div>
-    
-    <!-- Demo Card Independent Container -->
-    <div v-if="currentStepData?.showDemo" class="demo-card-container-centered">
-       <div class="demo-card-wrapper">
-         <SmurfCard 
-          :smurf="demoSmurf" 
-          class="tour-demo-card" 
-          :class="{ 'allow-clicks': false }"
-         />
-       </div>
-    </div>
-
-    <div 
-      class="tour-tooltip" 
-      :style="tooltipStyle"
-    >
-      <!-- content moved out -->
-
-      <div class="tour-header">
-        <span class="step-counter">{{ currentStep + 1 }}/{{ steps.length }}</span>
-        <h3>{{ currentStepData.title }}</h3>
-        <button class="btn-close" @click="finishTour">×</button>
+  <div class="tour" @keydown.esc="emit('finish')">
+    <div v-if="target" class="spot" :style="spotStyle"></div>
+    <div v-else class="shade"></div>
+    <section ref="card" class="card" role="dialog" aria-modal="true" :aria-labelledby="id" tabindex="-1" :style="cardStyle" @keydown.tab="keepFocus">
+      <p class="sub">{{ index + 1 }} sur {{ steps.length }}</p>
+      <h2 :id="id">{{ step.title }}</h2>
+      <p class="text">{{ step.text }}</p>
+      <div class="actions">
+        <button v-if="!last" type="button" class="btn-text" @click="emit('finish')">Passer la visite</button>
+        <button v-if="index" type="button" class="btn btn-plain" @click="index--">Précédent</button>
+        <button type="button" class="btn btn-main" @click="last ? emit('finish') : index++">{{ last ? 'Terminer' : 'Suivant' }}</button>
       </div>
-      <p class="tour-content">{{ currentStepData.content }}</p>
-      
-      <div class="tour-actions">
-        <button 
-          v-if="currentStep > 0" 
-          @click="prevStep" 
-          class="btn-tour secondary"
-        >
-          Précédent
-        </button>
-        <button 
-          @click="nextStep" 
-          class="btn-tour primary"
-        >
-          {{ isLastStep ? 'Terminer' : 'Suivant' }}
-        </button>
-      </div>
-    </div>
+    </section>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick, watch } from 'vue';
-import { useApi } from '../composables/useApi';
-import SmurfCard from './SmurfCard.vue';
-
-const { apiUrl } = useApi();
-
-const props = defineProps({
-  alreadySeen: {
-    type: Boolean,
-    default: true
-  }
-});
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 
 const emit = defineEmits(['finish']);
 
-const isOpen = ref(false);
-const currentStep = ref(0);
-const targetRect = ref(null);
-
-const demoSmurf = ref({
-  id: 999,
-  Pseudo: 'Faker#T1',
-  Level: 567,
-  Elo_SoloQ: { tier: 'CHALLENGER', rank: 'I', lp: 1250, wins: 200, losses: 150 },
-  Stats: { 
-    winrate: 57, 
-    kda: 4.5, 
-    main_role: 'MID', 
-    role_percentage: 92,
-    avg_kills: 6.2, avg_deaths: 2.1, avg_assists: 5.8,
-    best_champions: [{ name: 'Ahri', winrate: 62 }, { name: 'Azir', winrate: 55 }]
-  },
-  hasSession: false
-});
-
-const steps = [
-  {
-    target: null, // Center
-    title: 'Bienvenue sur Savana',
-    content: 'Voici votre nouveau gestionnaire de comptes League of Legends. Prenons un moment pour découvrir les fonctionnalités importantes.'
-  },
-  {
-    target: '.btn-danger-outline',
-    title: 'SUPER IMPORTANT',
-    content: 'Pour changer de compte, utilisez TOUJOURS ce bouton "Reset Client". NE VOUS DÉCONNECTEZ JAMAIS DANS LE JEU (Logout), cela invaliderait votre session sauvegardée !'
-  },
-  {
-    target: '.btn-primary',
-    title: 'Sauvegarder un compte',
-    content: '1. Connectez-vous au Riot Client avec le compte souhaité.\n2. Cliquez sur "Save Account" pour l\'enregistrer automatiquement dans Savana.'
-  },
-  {
-    target: '.btn-primary',
-    title: 'Expiration des sessions',
-    content: 'Les sessions sauvegardées expirent au bout de quelques jours. Pensez à les re-sauvegarder régulièrement ! Un badge orange (7j+) ou rouge (14j+) apparaîtra sur la carte pour vous prévenir.'
-  },
-  {
-    target: '.btn-update-all',
-    title: 'Refresh Stats vs Update All',
-    content: '"Refresh Stats" met à jour les stats rapidement (cooldown 10 min). "Update All" force la mise à jour complète de tous les comptes : rangs, niveaux et stats, sans cooldown.'
-  },
-  // Demo Card Steps
-  {
-    target: '.tour-demo-card', 
-    title: 'Vos Cartes de Compte',
-    content: 'Voici à quoi ressemble un compte sauvegardé. Vous y voyez votre rang, vos stats et des actions rapides.',
-    showDemo: true
-  },
-  {
-    target: '.tour-demo-card .action-btn.primary-action',
-    title: 'Charger (Play)',
-    content: 'Le bouton le plus important ! Cliquez sur LOAD pour fermer Riot, injecter la session et lancer le jeu. Connexion automatique !',
-    showDemo: true,
-    highlightDemoSelector: '.action-btn.primary-action'
-  },
-  {
-    target: '.tour-demo-card .action-btn.danger',
-    title: 'Supprimer',
-    content: 'Cliquez ici pour retirer le compte de Savana.',
-    showDemo: true,
-    highlightDemoSelector: '.action-btn.danger'
-  }
+// target : ce que l'étape montre. Absent de l'écran (aucun compte, version web) : l'étape est passée.
+const STEPS = [
+  { title: 'Bienvenue dans Savana', text: 'Tous tes comptes League of Legends, avec leur rang et leurs identifiants. En quelques étapes, voici l\'essentiel.' },
+  { target: '.topbar .add', title: 'Ajouter un compte', text: 'Connecte-toi au compte dans Riot en cochant « Rester connecté », puis ajoute-le ici : Savana enregistre sa session.' },
+  { target: '.row .action', title: 'Se connecter en un clic', text: 'Savana ferme Riot, remet la session du compte et ouvre LoL. Une session dure quelques jours : après 7 jours, le bouton te dit de la refaire.' },
+  { target: '.options', title: 'Ne te déconnecte jamais dans Riot ou dans LoL', text: 'La session enregistrée ne marcherait plus. Pour quitter un compte, passe par Options, puis « Se déconnecter de Riot ».' },
+  { target: '.panel', title: 'Le compte sélectionné', text: 'Copie ou modifie ses identifiants, garde des notes, et retrouve ses statistiques. C\'est aussi ici que tu supprimes un compte.' },
+  { target: '.settings', title: 'Tes réglages LoL partout', text: 'Enregistre les réglages d\'un compte, puis applique-les à un autre quand il est connecté à LoL. Les anciens réglages peuvent toujours être remis.' }
 ];
+const steps = STEPS.filter(s => !s.target || document.querySelector(s.target));
 
-const currentStepData = computed(() => steps[currentStep.value]);
-const isLastStep = computed(() => currentStep.value === steps.length - 1);
+const id = useId();
+const card = ref(null);
+const index = ref(0);
+const step = computed(() => steps[index.value]);
+const last = computed(() => index.value === steps.length - 1);
 
-const highlightStyle = computed(() => {
-  if (!targetRect.value) return { display: 'none' };
-  return {
-    top: `${targetRect.value.top - 5}px`,
-    left: `${targetRect.value.left - 5}px`,
-    width: `${targetRect.value.width + 10}px`,
-    height: `${targetRect.value.height + 10}px`,
-  };
-});
+const MARGIN = 6;
+const GAP = 14;
+const target = ref(null); // cadre de l'élément montré, dans la fenêtre
+const cardStyle = ref({});
 
-const tooltipStyle = computed(() => {
-  if (!targetRect.value) {
-    // Center if no target
-    return {
-      top: '50%',
-      left: '50%',
-      transform: 'translate(-50%, -50%)'
-    };
+const spotStyle = computed(() => ({
+  left: `${target.value.left}px`, top: `${target.value.top}px`, width: `${target.value.width}px`, height: `${target.value.height}px`
+}));
+
+const place = async () => {
+  const element = step.value.target && document.querySelector(step.value.target);
+  if (!element) {
+    target.value = null;
+    cardStyle.value = { left: '50%', top: '50%', translate: '-50% -50%' };
+  } else {
+    element.scrollIntoView({ block: 'nearest' });
+    const box = element.getBoundingClientRect();
+    const left = Math.max(MARGIN, box.left - MARGIN);
+    const top = Math.max(MARGIN, box.top - MARGIN);
+    const right = Math.min(innerWidth - MARGIN, box.right + MARGIN);
+    const bottom = Math.min(innerHeight - MARGIN, box.bottom + MARGIN);
+    target.value = { left, top, width: right - left, height: bottom - top };
+    await nextTick();
+    const { offsetWidth: width, offsetHeight: height } = card.value;
+    const fitsBelow = bottom + GAP + height < innerHeight - GAP;
+    const x = fitsBelow ? Math.min(left, innerWidth - width - GAP) : left - width - GAP;
+    const y = fitsBelow ? bottom + GAP : Math.min(Math.max(top, GAP), innerHeight - height - GAP);
+    cardStyle.value = { left: `${Math.max(GAP, x)}px`, top: `${y}px` };
   }
-  
-  // Position below target by default
-  const top = targetRect.value.bottom + 15;
-  let left = targetRect.value.left + (targetRect.value.width / 2) - 150; // Center horiz (300px width)
-  
-  // Prevent off-screen (Right edge)
-  const maxLeft = window.innerWidth - 320; // 300px width + 20px padding
-  if (left > maxLeft) left = maxLeft;
-  
-  // Prevent off-screen (Left edge)
-  if (left < 20) left = 20;
-
-  // Check if bottom overflow, if so, put on top
-  const isBottomOverflow = top + 200 > window.innerHeight;
-  if (isBottomOverflow) {
-      return {
-          bottom: `${window.innerHeight - targetRect.value.top + 15}px`,
-          left: `${left}px`
-      };
-  }
-  
-  return {
-    top: `${top}px`,
-    left: `${left}px`
-  };
-});
-
-const updateTarget = async () => {
-  const step = currentStepData.value;
-  
   await nextTick();
-  
-  let el;
-  if (step.showDemo) {
-      // If showing demo, we prioritize the internal highlight selector if present, else the card itself
-      if (step.highlightDemoSelector) {
-          el = document.querySelector(step.highlightDemoSelector);
-      } else {
-          el = document.querySelector('.tour-demo-card');
-      }
-  } else if (step.target) {
-      el = document.querySelector(step.target);
-  }
-
-  if (el) {
-    targetRect.value = el.getBoundingClientRect();
-  } else {
-    targetRect.value = null;
-  }
+  card.value?.focus();
 };
 
-const nextStep = () => {
-  if (isLastStep.value) {
-    finishTour();
-  } else {
-    currentStep.value++;
-    setTimeout(updateTarget, 100); 
-  }
+const keepFocus = (event) => {
+  const buttons = [...card.value.querySelectorAll('button')];
+  const edge = event.shiftKey ? buttons[0] : buttons.at(-1);
+  if (document.activeElement !== edge && !(event.shiftKey && document.activeElement === card.value)) return;
+  event.preventDefault();
+  (event.shiftKey ? buttons.at(-1) : buttons[0]).focus();
 };
 
-const prevStep = () => {
-  if (currentStep.value > 0) {
-    currentStep.value--;
-    setTimeout(updateTarget, 100);
-  }
-};
-
-const finishTour = async () => {
-  try {
-     await fetch(`${apiUrl.value}/preferences`, {
-         method: 'PUT',
-         headers: { 'Content-Type': 'application/json' },
-         credentials: 'include',
-         body: JSON.stringify({ tour_completed: true })
-     });
-     emit('finish');
-  } catch (e) {
-      console.error('Failed to save tour completion', e);
-  }
-  isOpen.value = false;
-};
-
-// Start tour
+watch(index, place);
 onMounted(() => {
-  if (!props.alreadySeen) {
-    setTimeout(() => {
-      isOpen.value = true;
-      updateTarget();
-    }, 1500);
-  }
+  place();
+  window.addEventListener('resize', place);
 });
-
-// Watch step to update target
-watch(currentStep, () => {
-    updateTarget();
-});
+onUnmounted(() => window.removeEventListener('resize', place));
 </script>
 
 <style scoped>
-.tour-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-tour);
-  background: rgba(0, 0, 0, 0.5); /* Dim background */
-}
-
-/* Cutout effect via simplified approach: Highlight Box on top of dim */
-/* Note: A true cutout needs canvas or massive box-shadows. 
-   Here we just use a border to highlight */
-.tour-highlight {
-  position: absolute;
-  border: 2px solid var(--accent-primary);
-  border-radius: 8px;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.75); /* The "cutout" trick */
-  pointer-events: none;
-  transition: all 0.3s ease;
-  z-index: calc(var(--z-tour) + 1);
-}
-
-.tour-tooltip {
-  position: absolute;
-  width: 300px;
-  background: var(--bg-card-hover);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-  z-index: calc(var(--z-tour) + 2);
-  transition: all 0.3s ease;
-}
-
-.tour-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.step-counter {
-  font-family: var(--font-mono);
-  font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  color: var(--accent-primary);
-  background: var(--accent-soft);
-  padding: 2px 9px;
-  border-radius: var(--radius-full);
-}
-
-.tour-header h3 {
-  font-family: var(--font-display);
-  font-size: 1.05rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.btn-close {
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font-size: 1.5rem;
-  cursor: pointer;
-  line-height: 1;
-  margin-left: auto;
-  padding: 0 4px;
-  transition: color 0.2s;
-}
-
-.btn-close:hover {
-  color: var(--text-primary);
-}
-
-.tour-content {
-  color: var(--text-secondary);
-  font-size: 0.9rem;
-  line-height: 1.5;
-  margin-bottom: 20px;
-}
-
-.tour-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.btn-tour {
-  height: 32px;
-  padding: 0 15px;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
-}
-
-.btn-tour.primary {
-  background: var(--text-primary);
-  color: var(--bg-primary);
-}
-
-.btn-tour.primary:hover {
-  background: #d9dcd8;
-}
-
-.btn-tour.secondary {
-  background: transparent;
-  color: var(--text-secondary);
-  border-color: var(--border-color);
-}
-
-.btn-tour.secondary:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-primary);
-}
-
-.demo-card-container-centered {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: calc(var(--z-tour) + 1);
-  pointer-events: none;
-}
-
-.demo-card-wrapper {
-  margin-bottom: 20px;
-  pointer-events: none; /* Prevent interaction with demo card */
-  transform: scale(0.9);
-  transform-origin: top center;
-}
-
-.tour-demo-card {
-    background: var(--bg-card-hover);
-    border: 1px solid var(--border-color);
-}
+.tour { position: fixed; inset: 0; z-index: var(--z-tour); -webkit-app-region: no-drag; }
+.shade { position: absolute; inset: 0; background: var(--backdrop); }
+.spot { position: absolute; border-radius: var(--radius-l); box-shadow: 0 0 0 2px var(--green), 0 0 0 200vmax var(--backdrop); }
+.card { position: absolute; width: 360px; padding: 20px; border-radius: var(--radius-l); background: var(--surface-active); box-shadow: var(--shadow-pop); }
+.card:focus-visible { box-shadow: var(--shadow-pop); }
+.card .sub { color: var(--text-quiet); }
+h2 { margin: 4px 0 8px; font-size: 18px; }
+.text { color: var(--text-soft); }
+.actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 18px; }
+.actions .btn-text { margin-right: auto; color: var(--text-soft); }
+.actions .btn-plain { background: var(--line); }
 </style>

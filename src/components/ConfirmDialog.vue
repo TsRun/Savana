@@ -1,371 +1,93 @@
 <template>
-  <Teleport to="body">
-    <div v-if="isOpen" class="confirm-overlay" @click.self="!locked && handleCancel()">
-      <div class="confirm-dialog" :class="dialogClass">
-        <div class="confirm-icon" v-if="type">
-          <svg v-if="type === 'danger'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"/>
-            <line x1="15" y1="9" x2="9" y2="15"/>
-            <line x1="9" y1="9" x2="15" y2="15"/>
-          </svg>
-          <svg v-else-if="type === 'warning'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
-            <line x1="12" y1="9" x2="12" y2="13"/>
-            <line x1="12" y1="17" x2="12.01" y2="17"/>
-          </svg>
-          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"/>
-            <line x1="12" y1="16" x2="12" y2="12"/>
-            <line x1="12" y1="8" x2="12.01" y2="8"/>
-          </svg>
-        </div>
-        <h3 class="confirm-title">{{ title }}</h3>
-        <p class="confirm-message" style="white-space: pre-line;">{{ message }}</p>
-        <div v-if="inputs.length" class="confirm-inputs">
-          <div v-for="input in inputs" :key="input.key" class="confirm-input-group">
-            <label class="confirm-input-label">{{ input.label }}</label>
-            <div class="confirm-input-row">
-              <input
-                :type="input.type || 'text'"
-                :placeholder="input.placeholder || ''"
-                v-model="inputValues[input.key]"
-                class="confirm-input"
-              />
-              <button v-if="inputValues[input.key]" class="confirm-copy-btn" :class="{ copied: copiedKey === input.key }" @click="copyInput(input.key)" :title="copyShortcutFor(input.key) ? `Copy (${copyShortcutFor(input.key)})` : 'Copy'">
-                <svg v-if="copiedKey === input.key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <polyline points="20 6 9 17 4 12"/>
-                </svg>
-                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                  <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-          <p v-if="hasCredentialInputs" class="confirm-shortcut-hint">
-            Ctrl+U : copier l'username &middot; Ctrl+P : copier le mot de passe
-          </p>
-        </div>
-        <div class="confirm-actions">
-          <button v-if="thirdText" @click="handleThird" class="btn btn-danger-sm">
-            {{ thirdText }}
+  <AppDialog v-if="dialog" :key="dialog.title + dialog.error" :title="dialog.title" :locked="dialog.locked" @close="answer('cancel')">
+    <form @submit.prevent="answer('confirm')">
+      <p class="message">{{ dialog.message }}</p>
+      <p v-if="dialog.error" class="is-bad" role="alert">{{ dialog.error }}</p>
+
+      <div v-for="(input, i) in dialog.inputs" :key="input.key" class="field">
+        <label :for="`${id}-${input.key}`">{{ input.label }}</label>
+        <div class="field-box">
+          <input :id="`${id}-${input.key}`" v-model="dialog.values[input.key]" :autofocus="i === 0" autocomplete="off" spellcheck="false"
+            :type="input.type === 'password' && !shown.has(input.key) ? 'password' : 'text'" :placeholder="input.placeholder">
+          <button v-if="input.type === 'password'" type="button" class="btn-icon" :aria-pressed="shown.has(input.key)"
+            :aria-label="shown.has(input.key) ? 'Masquer' : 'Afficher'" @click="toggle(input.key)">
+            <AppIcon :name="shown.has(input.key) ? 'eyeOff' : 'eye'" />
           </button>
-          <button @click="handleCancel" class="btn btn-secondary">
-            {{ cancelText }}
-          </button>
-          <button @click="handleConfirm" :class="['btn', confirmButtonClass]">
-            {{ confirmText }}
+          <button v-if="SHORTCUTS[input.key]" type="button" class="btn-icon" :title="`Copier (${SHORTCUTS[input.key]})`"
+            :aria-label="`Copier : ${input.label}`" @click="copyValue(input.key)">
+            <AppIcon :name="copied === input.key ? 'check' : 'copy'" :class="{ 'is-good': copied === input.key }" />
           </button>
         </div>
       </div>
-    </div>
-  </Teleport>
+      <p v-if="hasCredentials" class="sub">Ctrl+U copie l'identifiant et Ctrl+P le mot de passe, même depuis Riot.</p>
+      <p class="sr-only" role="status">{{ copied ? 'Copié' : '' }}</p>
+
+      <div class="actions">
+        <button v-if="dialog.thirdText" type="button" class="btn-text third" @click="answer('third')">{{ dialog.thirdText }}</button>
+        <button type="button" class="btn btn-plain" :autofocus="dialog.type === 'danger' && !dialog.inputs.length" @click="answer('cancel')">{{ dialog.cancelText }}</button>
+        <button type="submit" class="btn" :class="dialog.type === 'danger' ? 'btn-danger' : 'btn-main'" :autofocus="dialog.type !== 'danger' && !dialog.inputs.length">
+          {{ dialog.confirmText }}
+        </button>
+      </div>
+    </form>
+  </AppDialog>
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'vue';
+import AppDialog from './AppDialog.vue';
+import AppIcon from './AppIcon.vue';
+import { useConfirm } from '../composables/useConfirm';
+import { useClipboard } from '../composables/useClipboard';
 
-const props = defineProps({
-  isOpen: { type: Boolean, default: false },
-  title: { type: String, default: 'Confirmation' },
-  message: { type: String, default: 'Êtes-vous sûr ?' },
-  confirmText: { type: String, default: 'Confirmer' },
-  cancelText: { type: String, default: 'Annuler' },
-  thirdText: { type: String, default: '' },
-  inputs: { type: Array, default: () => [] },
-  autoConfirm: { type: Number, default: 0 },
-  locked: { type: Boolean, default: false },
-  type: { type: String, default: 'info' } // 'info', 'warning', 'danger'
-});
+const { dialog, answer } = useConfirm();
+const { writeText } = useClipboard();
+const id = useId();
+const shown = reactive(new Set());
 
-const emit = defineEmits(['confirm', 'cancel', 'third']);
+const SHORTCUTS = { username: 'Ctrl+U', password: 'Ctrl+P' };
+const FIELD_OF_KEY = { u: 'username', p: 'password' };
+// L'export et l'import ont un mot de passe sans identifiant : pas de raccourcis de copie
+const hasCredentials = computed(() => !!dialog.value?.inputs.some(i => i.key === 'username'));
 
-const inputValues = reactive({});
+const toggle = (key) => (shown.has(key) ? shown.delete(key) : shown.add(key));
 
-// Reset input values when dialog opens with new inputs
-watch(() => props.inputs, (newInputs) => {
-  Object.keys(inputValues).forEach(k => delete inputValues[k]);
-  for (const input of newInputs) {
-    inputValues[input.key] = input.value || '';
-  }
-}, { immediate: true });
-
-const dialogClass = computed(() => `dialog-${props.type}`);
-const confirmButtonClass = computed(() => {
-  return props.type === 'danger' ? 'btn-danger' : 'btn-primary';
-});
-
-const getInputData = () => ({ ...inputValues });
-
-const copiedKey = ref('');
-let copiedTimer = null;
-
-const copyValue = (text) => {
-  if (window.electronAPI?.writeToClipboard) {
-    window.electronAPI.writeToClipboard(text);
-  } else {
-    navigator.clipboard.writeText(text);
-  }
-};
-
-const copyInput = (key) => {
-  const value = inputValues[key];
+const copied = ref('');
+let copiedTimer;
+const copyValue = async (key) => {
+  const value = dialog.value?.values[key];
   if (!value) return;
-  copyValue(value);
-  copiedKey.value = key;
+  await writeText(value);
+  copied.value = key;
   clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => { copiedKey.value = ''; }, 1200);
+  copiedTimer = setTimeout(() => { copied.value = ''; }, 1200);
 };
 
-// Raccourcis copie : Ctrl+U (username) / Ctrl+P (password)
-const COPY_SHORTCUTS = { u: 'username', p: 'password' };
-
-const copyShortcutFor = (key) => {
-  const letter = Object.keys(COPY_SHORTCUTS).find(l => COPY_SHORTCUTS[l] === key);
-  return letter ? `Ctrl+${letter.toUpperCase()}` : '';
+const onKeydown = (event) => {
+  const key = (event.ctrlKey || event.metaKey) && FIELD_OF_KEY[event.key.toLowerCase()];
+  if (!key || !hasCredentials.value) return;
+  event.preventDefault();
+  copyValue(key);
 };
 
-const hasCredentialInputs = computed(() =>
-  props.inputs.some(i => i.key === 'username' || i.key === 'password')
-);
+// Quand le focus est dans Riot, Electron capte les mêmes raccourcis tant que la fenêtre est ouverte
+watch(hasCredentials, (active) => window.electronAPI?.setCopyShortcuts?.(active));
+watch(dialog, () => shown.clear());
 
-const handleShortcut = (e) => {
-  if (!props.isOpen || !props.inputs.length) return;
-  if (!(e.ctrlKey || e.metaKey)) return;
-  const targetKey = COPY_SHORTCUTS[e.key.toLowerCase()];
-  if (!targetKey || inputValues[targetKey] === undefined) return;
-  e.preventDefault();
-  e.stopPropagation();
-  copyInput(targetKey);
-};
-
-// Hors focus (connexion dans le Riot Client), Electron capte les mêmes
-// raccourcis en global tant que le dialogue d'identifiants est ouvert.
-const globalShortcutsActive = computed(() => props.isOpen && hasCredentialInputs.value);
-watch(globalShortcutsActive, (active) => {
-  window.electronAPI?.setCopyShortcuts?.(active);
-});
-
-const handleGlobalShortcut = (field) => {
-  if (!props.isOpen || inputValues[field] === undefined) return;
-  copyInput(field);
-};
-
-let stopGlobalShortcut = null;
-
+let stopGlobalShortcut;
 onMounted(() => {
-  window.addEventListener('keydown', handleShortcut, true);
-  stopGlobalShortcut = window.electronAPI?.onCopyShortcut?.(handleGlobalShortcut) || null;
+  window.addEventListener('keydown', onKeydown, true);
+  stopGlobalShortcut = window.electronAPI?.onCopyShortcut?.((key) => { if (hasCredentials.value) copyValue(key); });
 });
 onUnmounted(() => {
-  window.removeEventListener('keydown', handleShortcut, true);
+  window.removeEventListener('keydown', onKeydown, true);
   stopGlobalShortcut?.();
-  if (globalShortcutsActive.value) window.electronAPI?.setCopyShortcuts?.(false);
-  clearTimeout(copiedTimer);
-});
-
-const handleConfirm = () => emit('confirm', getInputData());
-const handleCancel = () => emit('cancel', getInputData());
-const handleThird = () => emit('third', getInputData());
-
-// Watch autoConfirm counter — when it increments, auto-trigger confirm
-watch(() => props.autoConfirm, (val) => {
-  if (val > 0 && props.isOpen) handleConfirm();
 });
 </script>
 
 <style scoped>
-.confirm-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(9, 11, 14, 0.6);
-  backdrop-filter: blur(3px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-dialog);
-  animation: fadeIn 0.15s ease;
-}
-
-.confirm-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  padding: 28px;
-  width: 90%;
-  max-width: 400px;
-  text-align: center;
-  animation: scaleIn 0.2s ease;
-}
-
-.confirm-icon {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 16px;
-  padding: 12px;
-  border-radius: 50%;
-  background: var(--bg-tertiary);
-}
-
-.confirm-icon svg {
-  width: 100%;
-  height: 100%;
-}
-
-.dialog-danger .confirm-icon {
-  background: rgba(209, 104, 104, 0.12);
-  color: var(--error);
-}
-
-.dialog-warning .confirm-icon {
-  background: rgba(217, 164, 65, 0.12);
-  color: var(--warning);
-}
-
-.dialog-info .confirm-icon {
-  background: var(--accent-soft);
-  color: var(--accent-primary);
-}
-
-.confirm-title {
-  font-family: var(--font-display);
-  font-size: 1.2rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-  margin-bottom: 8px;
-}
-
-.confirm-message {
-  font-size: 0.95rem;
-  color: var(--text-secondary);
-  margin-bottom: 24px;
-  line-height: 1.5;
-}
-
-.confirm-inputs {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 20px;
-  text-align: left;
-}
-
-.confirm-input-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.confirm-input-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-.confirm-input-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.confirm-input {
-  flex: 1;
-  padding: 8px 12px;
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  font-size: 0.9rem;
-  outline: none;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-  min-width: 0;
-}
-
-.confirm-input:focus {
-  border-color: var(--accent-primary);
-  box-shadow: var(--focus-ring);
-}
-
-.confirm-copy-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  background: transparent;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all 0.15s;
-}
-
-.confirm-copy-btn svg {
-  width: 14px;
-  height: 14px;
-}
-
-.confirm-copy-btn:hover {
-  background: var(--accent-soft);
-  color: var(--accent-primary);
-  border-color: var(--accent-primary);
-}
-
-.confirm-copy-btn.copied {
-  background: rgba(78, 192, 122, 0.12);
-  color: var(--success);
-  border-color: var(--success);
-}
-
-.confirm-shortcut-hint {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  margin-top: 2px;
-  text-align: center;
-}
-
-.confirm-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-}
-
-/* .btn, .btn-primary, .btn-secondary, .btn-danger : styles globaux (style.css) */
-.confirm-actions .btn {
-  padding: 10px 24px;
-}
-
-.btn-danger-sm {
-  background: transparent;
-  color: var(--error);
-  border: 1px solid var(--error);
-}
-
-.btn-danger-sm:hover {
-  background: rgba(209, 104, 104, 0.12);
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from { 
-    opacity: 0;
-    transform: scale(0.9);
-  }
-  to { 
-    opacity: 1;
-    transform: scale(1);
-  }
-}
+form { display: grid; gap: 14px; }
+.message { color: var(--text-soft); white-space: pre-line; overflow-wrap: anywhere; }
+.actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.third { margin: 0 auto 0 -6px; }
 </style>
