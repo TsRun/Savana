@@ -56,3 +56,19 @@ test('compte inconnu : aucun compte rendu', async () => {
   assert.equal(await identify('Autre#1'), null);
   assert.equal(await identify(null), null);
 });
+
+for (const url of ['/smurfs', '/friends']) {
+  test(`ajout (${url}) : une clé refusée n'est pas confondue avec un compte introuvable`, async () => {
+    const riotId = `Inconnu${url.slice(1)}#EUW`;
+    riot.answer = () => [403, {}];
+    const refused = await savana.post(url, { riotId });
+    assert.equal(refused.status, 502);
+    assert.match(refused.body.error, /clé API/);
+
+    riot.answer = () => [500, {}];
+    assert.match((await savana.post(url, { riotId })).body.error, /ne répond pas/);
+
+    riot.answer = () => [404, {}];
+    assert.equal((await savana.post(url, { riotId })).status, 404);
+  });
+}

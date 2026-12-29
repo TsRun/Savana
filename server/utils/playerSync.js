@@ -111,7 +111,7 @@ export async function syncPlayer({ puuid, riotId, withLevel = true }) {
 
   // PUUID refusé (compte migré, clé d'une autre application) : on le retrouve via le Riot ID
   if (!currentRiotId && gameName && tagLine) {
-    const newPuuid = await getPuuidByRiotId(gameName, tagLine);
+    const newPuuid = await getPuuidByRiotId(gameName, tagLine).catch(() => null);
     if (newPuuid && newPuuid !== currentPuuid) {
       console.log(`   [FIX] Nouveau PUUID pour ${riotId}`);
       currentPuuid = newPuuid;

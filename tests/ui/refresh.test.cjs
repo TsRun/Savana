@@ -12,8 +12,8 @@ async function setup(t, reply) {
     const data = await reply(url, options);
     return { ok: true, status: 200, json: async () => data };
   };
-  const ui = await loadModules('composables/useRefresh.js', 'composables/useToasts.js');
-  return { calls, ...ui.useRefresh(), toasts: () => ui.useToasts().toasts.value.map(x => x.message) };
+  const ui = await loadModules('composables/useRefresh.js', 'composables/useToasts.js', 'composables/useAccounts.js', 'composables/useFriends.js');
+  return { calls, ...ui.useRefresh(), load: () => Promise.all([ui.useAccounts().fetchAccounts(), ui.useFriends().fetchFriends()]), toasts: () => ui.useToasts().toasts.value.map(x => x.message) };
 }
 
 /** Fait passer `ms` de temps simulé, en laissant travailler les promesses. */
@@ -63,3 +63,28 @@ test('chaque requête de l\'actualisation a un délai maximal', async (t) => {
   assert.ok(ui.calls.length >= 3);
   for (const { url, options } of ui.calls) assert.ok(options.signal, `${url} peut attendre sans fin`);
 });
+
+for (const refused of [true, false]) {
+  test(refused ? 'Riot refuse tout : ni « Comptes à jour » ni « Amis à jour »' : 'données reçues : « à jour » est annoncé', async (t) => {
+    let date = '2026-01-01 10:00:00';
+    const ui = await setup(t, (url) => {
+      if (url.endsWith('refresh-status')) return { queued: [], current: null, refreshing: [] };
+      if (url.endsWith('/refresh') && !refused) date = '2026-01-02 10:00:00';
+      if (url.endsWith('/smurfs') || url.endsWith('/friends')) return [{ id: 1, Pseudo: 'Zephyr#EUW', pseudo: 'Zephyr#EUW', last_updated: date }];
+      return {};
+    });
+    for (const [refresh, good, bad] of [[() => ui.refreshAccounts(true), /Comptes à jour/, /Aucun compte actualisé/], [() => ui.refreshFriends(), /Ami à jour/, /Aucun ami actualisé/]]) {
+      date = '2026-01-01 10:00:00';
+      await ui.load();
+      const done = refresh();
+      let message; // un succès disparaît vite
+      for (let i = 0; i < 20 && !message; i++) {
+        await elapse(t, 500, 500);
+        message = ui.toasts().at(-1);
+      }
+      await done;
+      assert.match(message, refused ? bad : good);
+      await elapse(t, 15000);
+    }
+  });
+}

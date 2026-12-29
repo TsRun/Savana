@@ -91,10 +91,10 @@ router.post('/', requireAuth, async (req, res) => {
     try {
       puuid = await getPuuidByRiotId(gameName, tagLine);
       if (!puuid) {
-        return res.status(404).json({ error: `Compte Riot introuvable : ${gameName}#${tagLine} (Verifiez l'orthographe ou l'API Key)` });
+        return res.status(404).json({ error: `Aucun compte Riot ne s'appelle ${gameName}#${tagLine}. Vérifie l'orthographe.` });
       }
     } catch (err) {
-      return res.status(400).json({ error: `Erreur API Riot: ${err.message}` });
+      return res.status(502).json({ error: err.message });
     }
   }
 
@@ -348,7 +348,7 @@ router.post('/identify', requireAuth, async (req, res) => {
   if (!match && riotId?.includes('#')) {
     // Le PUUID avant le pseudo : deux comptes ont pu échanger le leur depuis la dernière actualisation
     const resolved = await Promise.race([
-      getPuuidByRiotId(...riotId.split('#'), { fresh: true }),
+      getPuuidByRiotId(...riotId.split('#'), { fresh: true }).catch(() => null),
       new Promise(resolve => setTimeout(resolve, IDENTIFY_TIMEOUT_MS, null))
     ]);
     match = (resolved && smurfs.find(s => s.puuid === resolved))

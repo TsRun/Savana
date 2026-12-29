@@ -85,6 +85,8 @@ const runPoll = async () => {
   }
 };
 
+const REFUSED = 'clé API expirée ou Riot indisponible'; // Riot a tout refusé : aucune date n'a bougé
+
 /** Résout { timedOut } quand `isBusy` devient faux. */
 const waitUntilDone = (isBusy) => new Promise(resolve => {
   const now = Date.now();
@@ -111,10 +113,9 @@ async function refreshAccounts(force = false) {
     await fetchAccounts();
     if (timedOut) showToast('L\'actualisation est toujours en cours', 'info');
     else if (force && accounts.value.length) {
-      // Riot a tout refusé : aucune date n'a bougé
       const updated = accounts.value.some(a => a.last_updated !== dates.get(a.id));
       if (updated) showToast('Comptes à jour', 'success');
-      else showToast('Aucun compte actualisé : clé API expirée ou Riot indisponible', 'error');
+      else showToast(`Aucun compte actualisé : ${REFUSED}`, 'error');
     }
   } catch (err) {
     showToast(`Actualisation impossible : ${err.message}`, 'error');
@@ -142,13 +143,17 @@ async function refreshMissingAccounts() {
 /** Actualise des amis (tous par défaut) pour la file affichée. quiet : succès non annoncé. auto : saute les amis actualisés il y a peu. */
 async function refreshFriends(ids = friends.value.map(f => f.id), { quiet = false, auto = false } = {}) {
   if (!ids.length) return;
+  const dates = () => friends.value.filter(f => ids.includes(f.id)).map(f => f.last_updated).join();
+  const before = dates();
   const results = await Promise.allSettled(ids.map(id =>
     request(`/friends/${id}/refresh`, { method: 'POST', timeout: TIMEOUT_MS, body: { queue: queue.value, auto } })));
   const failed = results.filter(r => r.status === 'rejected');
   const { timedOut } = await waitUntilDone(anyActive(activeFriends, ids));
   await fetchFriends({ silent: true });
   if (failed.length) showToast(`${plural(failed.length, 'ami')} non actualisé${failed.length > 1 ? 's' : ''} : ${failed[0].reason.message}`, 'error');
-  else if (!timedOut && !quiet) showToast(ids.length > 1 ? 'Amis à jour' : 'Ami à jour', 'success');
+  else if (timedOut || quiet) return;
+  else if (dates() === before) showToast(`Aucun ami actualisé : ${REFUSED}`, 'error');
+  else showToast(ids.length > 1 ? 'Amis à jour' : 'Ami à jour', 'success');
 }
 
 /** Actualise les amis dont les statistiques n'ont jamais été calculées pour la file affichée. */

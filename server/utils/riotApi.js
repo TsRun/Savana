@@ -137,7 +137,19 @@ export async function getRiotIdByPuuid(puuid) {
   }
 }
 
-/** `fresh` : redemande à Riot, au cas où le pseudo aurait changé de compte. */
+/** Pourquoi Riot n'a pas répondu, en mots simples. */
+function riotFailure(err) {
+  const status = err.response?.status;
+  if (status === 401 || status === 403) return new Error('Riot refuse la clé API : elle est expirée ou invalide. Change-la dans les options.');
+  if (status === 429) return new Error('Limite de demandes à Riot atteinte. Réessaie dans quelques minutes.');
+  return new Error('Riot ne répond pas pour le moment. Réessaie plus tard.');
+}
+
+/**
+ * PUUID d'un Riot ID, null si aucun compte ne porte ce nom.
+ * Lève une erreur quand Riot n'a pas pu répondre (clé refusée, limite, panne).
+ * `fresh` : redemande à Riot, au cas où le pseudo aurait changé de compte.
+ */
 export async function getPuuidByRiotId(gameName, tagLine, { fresh = false } = {}) {
   const cacheKey = `${gameName}#${tagLine}`;
   if (!fresh && puuidCache.has(cacheKey)) return puuidCache.get(cacheKey);
@@ -150,15 +162,16 @@ export async function getPuuidByRiotId(gameName, tagLine, { fresh = false } = {}
       puuidCache.set(cacheKey, puuid);
       console.log(`   [API] PUUID trouvé: ${gameName}#${tagLine}`);
     }
-    return puuid;
+    return puuid || null;
   } catch (err) {
+    if (err.response?.status === 404) return null;
     if (err.response) {
       console.error(`   [API ERROR] PUUID fetch failed for ${gameName}#${tagLine} - Status: ${err.response.status}`);
       console.error(`   [API ERROR] Data:`, err.response.data);
     } else {
       console.error(`   [API ERROR] Network/Other: ${err.message}`);
     }
-    return null;
+    throw riotFailure(err);
   }
 }
 
