@@ -38,3 +38,16 @@ test('l\'application passe toujours, avec ou sans port', async () => {
     assert.ok(JSON.parse(res.body).length > 0);
   }
 });
+
+test('les anciennes adresses sans usage ne répondent plus', async () => {
+  const gone = [
+    ['GET', '/api/riot-client/all-tokens'], ['POST', '/api/riot-client/login-account'],
+    ['POST', '/api/smurfs/reset-all'], ['PATCH', '/api/smurfs/1/nickname'],
+    ['POST', '/api/auth/register'], ['POST', '/api/auth/login'], ['POST', '/api/auth/logout']
+  ];
+  for (const [method, path] of gone) {
+    const res = await ask(`localhost:${app.port}`, { method, path });
+    assert.equal(res.status, 404, `${method} ${path}`);
+  }
+  assert.equal((await ask(`localhost:${app.port}`, { path: '/api/auth/me' })).status, 200);
+});

@@ -31,7 +31,7 @@ node server/scripts/cleanup_ranks.js   # Wipe all local rank data
 
 - **Test**: `npm test` (`node --test`, covers `electron/lolSettings` against a fake LoL client, `electron/notes.cjs`, the Riot launch against fake processes, the sync against a fake Riot API, the real bundled backend (including a DB made by commit 44cd468, invented data), and the composables bundled with esbuild).
 - **Lint, typecheck**: none configured.
-- **Migrate**: no command. Migrations run in `initDb()` when the backend starts. The `init-db`, `check-db` and `migrate-db` npm scripts point to files that no longer exist.
+- **Migrate**: no command. Migrations run in `initDb()` when the backend starts.
 - **Push to `master`**: no CI workflow, but it redeploys the landing page (Vercel) and GitHub Pages (served from `docs/`, so everything in that folder is public).
 
 ## Architecture
@@ -40,7 +40,7 @@ Three processes work together:
 
 1. **Electron main** (`electron/main.cjs`): Forks the backend as a child process (`backend.cjs` tells the user when it does not start or stops), creates a frameless BrowserWindow, allows a single installed instance (`singleInstance.cjs`, each one keeps the whole DB in memory; dev may run beside it), handles IPC for window controls, clipboard, and all Riot Client operations (session save/load/delete, credential injection).
 
-2. **Express backend** (`server/server.js`): Runs on port 3000 (dev) or a dynamic port (prod). Uses sql.js for SQLite with file persistence. In production, sends its port to Electron via `process.send({ type: 'PORT', port })` and serves the Vue frontend as static files. Routes: `auth`, `smurfs`, `friends`, `preferences`, `settings`, `data`, `riotClient`. Requests whose `Host` is not `localhost` or `127.0.0.1` get a 403 before anything else (DNS rebinding: every local request is logged in automatically).
+2. **Express backend** (`server/server.js`): Runs on port 3000 (dev) or a dynamic port (prod). Uses sql.js for SQLite with file persistence. In production, sends its port to Electron via `process.send({ type: 'PORT', port })` and serves the Vue frontend as static files. Routes: `auth`, `smurfs`, `friends`, `preferences`, `settings`, `data`. Requests whose `Host` is not `localhost` or `127.0.0.1` get a 403 before anything else (DNS rebinding: every local request is logged in automatically).
 
 3. **Vue 3 frontend** (`src/`): Served by Vite in dev (port 5173, proxies `/api` to backend) or by Express in production. Uses `src/composables/useApi.js` to resolve the API base URL: if loaded over HTTP it uses relative `/api`, otherwise fetches the port from Electron IPC. `App.vue` only wires things together: state and actions live in `src/composables/` (`useAccounts`, `useFriends`, `useSessions`, `useRefresh`...), screens in `src/components/` (`TopBar`, `AccountsView` with `AccountRow` and `AccountPanel`, `FriendsView`), LoL formatting in `src/utils/`.
 

@@ -24,7 +24,6 @@ async function setup({ session = { success: true, opened: true }, open = { succe
   // `known` : id du compte de Savana que le serveur reconnaît, null s'il n'en reconnaît aucun
   const replies = {
     '/smurfs/identify': { id: known },
-    '/riot-client/current-account': { gameName: login().riotId?.split('#')[0], tagLine: 'EUW' },
     '/smurfs': [{ id: 1, Pseudo: 'Zephyr#EUW', PUUID: 'p1', SessionKey: 'k1' }, { id: 2, Pseudo: 'Autre#EUW', PUUID: 'p2', SessionKey: 'k2' }]
   };
   const reply200 = (body) => ({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => body, text: async () => JSON.stringify(body) });

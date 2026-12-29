@@ -14,19 +14,6 @@ function requireAuth(req, res, next) {
 }
 
 /**
- * POST /api/smurfs/reset-all
- * Reset all rank and stats data (admin/debug endpoint)
- */
-router.post('/reset-all', requireAuth, (req, res) => {
-  try {
-    const count = db.resetAllSmurfData();
-    res.json({ success: true, message: `Reset ${count} smurfs data`, count });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-/**
  * GET /api/smurfs
  */
 router.get('/', requireAuth, (req, res) => {
@@ -296,40 +283,6 @@ router.get('/refresh-status', requireAuth, (req, res) => {
   const cur = currentSyncId('smurf');
   const current = cur !== null && owned.has(cur) ? cur : null;
   res.json({ queued, current });
-});
-
-/**
- * PATCH /api/smurfs/:id/nickname
- * Manually update the Riot ID (nickname#tag) and re-resolve PUUID
- */
-router.patch('/:id/nickname', requireAuth, async (req, res) => {
-  const smurfId = parseInt(req.params.id);
-  const smurf = db.getSmurfById(smurfId);
-  if (!smurf || smurf.user_id !== req.session.user_id) {
-    return res.status(404).json({ error: 'Smurf non trouvé' });
-  }
-
-  const { riotId } = req.body;
-  if (!riotId || !riotId.includes('#')) {
-    return res.status(400).json({ error: 'Format invalide. Utilisez Pseudo#TAG' });
-  }
-
-  const [gameName, tagLine] = riotId.split('#');
-  try {
-    const newPuuid = await getPuuidByRiotId(gameName, tagLine);
-    if (!newPuuid) {
-      return res.status(404).json({ error: `Compte introuvable: ${riotId}` });
-    }
-
-    db.updateSmurfData(smurfId, { pseudo: riotId });
-    if (newPuuid !== smurf.puuid) {
-      db.updateSmurfPuuid(smurfId, newPuuid);
-    }
-
-    res.json({ success: true, pseudo: riotId, puuid: newPuuid });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
 });
 
 // L'API peut être occupée par une actualisation ou en attente : au-delà, on se contente du pseudo connu

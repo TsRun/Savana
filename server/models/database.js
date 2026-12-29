@@ -281,40 +281,6 @@ function hashPassword(password) {
   return `scrypt$${salt}$${derived}`;
 }
 
-/**
- * Vérifie un mot de passe contre un hash stocké.
- * Supporte le nouveau format scrypt ET l'ancien SHA-256 nu (pour migration).
- * Comparaison en temps constant.
- */
-function verifyPassword(password, stored) {
-  if (!stored) return false;
-  stored = String(stored);
-
-  if (stored.startsWith('scrypt$')) {
-    const [, salt, hash] = stored.split('$');
-    if (!salt || !hash) return false;
-    const derived = crypto.scryptSync(String(password), salt, 64);
-    const hashBuf = Buffer.from(hash, 'hex');
-    if (hashBuf.length !== derived.length) return false;
-    return crypto.timingSafeEqual(hashBuf, derived);
-  }
-
-  // Legacy: SHA-256 nu (hex 64 chars)
-  const legacy = crypto.createHash('sha256').update(String(password)).digest('hex');
-  if (legacy.length !== stored.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(legacy), Buffer.from(stored));
-}
-
-/**
- * Indique si un hash stocké utilise l'ancien schéma (à migrer).
- */
-function isLegacyHash(stored) {
-  return !!stored && !String(stored).startsWith('scrypt$');
-}
-
-
-
-
 // === USERS ===
 
 export function createUser(username, password) {
@@ -339,33 +305,6 @@ export function createUser(username, password) {
   }
 }
 
-
-export function authenticateUser(username, password) {
-  const result = db.exec('SELECT id, password_hash FROM users WHERE username = ?', [username]);
-  if (result.length === 0 || result[0].values.length === 0) {
-    return null;
-  }
-
-  const userId = result[0].values[0][0];
-  const storedHash = result[0].values[0][1];
-
-  if (!verifyPassword(password, storedHash)) {
-    return null;
-  }
-
-  // Migration transparente: ré-hacher en scrypt si ancien format
-  if (isLegacyHash(storedHash)) {
-    try {
-      db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(password), userId]);
-      saveDatabase();
-      console.log(`[DB] Hash mot de passe migré vers scrypt (user_id=${userId})`);
-    } catch (e) {
-      console.error('[DB] Échec migration hash:', e.message);
-    }
-  }
-
-  return userId;
-}
 
 /**
  * Mode local sans login : renvoie le premier utilisateur existant,
@@ -955,7 +894,6 @@ export default {
   initDb,
   closeDb,
   createUser,
-  authenticateUser,
   getOrCreateLocalUser,
   getUserInfo,
   addSmurf,

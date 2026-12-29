@@ -68,11 +68,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('launch-riot-only');
   },
 
-  // Wait for Riot Client to connect
-  waitRiotClient: (options = {}) => {
-    return ipcRenderer.invoke('wait-riot-client', options);
-  },
-
   // Check if Riot Client is logged in (via lockfile + local API)
   checkRiotLogin: () => {
     return ipcRenderer.invoke('check-riot-login');

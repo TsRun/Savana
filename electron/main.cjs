@@ -516,30 +516,6 @@ ipcMain.handle('launch-riot-only', async () => {
   }
 });
 
-// Wait for Riot Client to be connected
-ipcMain.handle('wait-riot-client', async (event, { timeout = 60000, label = '' }) => {
-  const prefix = label ? `${label} : ` : '';
-  const send = (message) => {
-    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'loading', message: `${prefix}${message}` });
-  };
-  const idle = () => {
-    if (mainWindow) mainWindow.webContents.send('launch-status', { status: 'idle' });
-  };
-
-  const timeoutSec = Math.floor(timeout / 1000);
-  const startTime = Date.now();
-  while (Date.now() - startTime < timeout) {
-    if (abortFlag) { idle(); return { connected: false }; }
-    const count = await countRiotClientUi();
-    if (count >= 1) { idle(); return { connected: true }; }
-    const elapsed = Math.floor((Date.now() - startTime) / 1000);
-    send(`Attente de la connexion... ${elapsed} s sur ${timeoutSec}`);
-    await sleep(1000);
-  }
-  idle();
-  return { connected: false };
-});
-
 ipcMain.handle('delete-session', async (event, { filename }) => {
   try {
     if (!filename) throw new Error('Filename requis');

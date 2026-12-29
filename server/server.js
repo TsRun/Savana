@@ -7,7 +7,6 @@ import { initDb, getOrCreateLocalUser } from './models/database.js';
 import authRoutes from './routes/auth.js';
 import smurfsRoutes from './routes/smurfs.js';
 import preferencesRoutes from './routes/preferences.js';
-import riotClientRoutes from './routes/riotClient.js';
 import friendsRoutes from './routes/friends.js';
 import dataRoutes from './routes/data.js';
 import settingsRoutes from './routes/settings.js';
@@ -90,7 +89,6 @@ app.get('/api/health', (req, res) => res.status(200).json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/smurfs', smurfsRoutes);
 app.use('/api/preferences', preferencesRoutes);
-app.use('/api/riot-client', riotClientRoutes);
 app.use('/api/friends', friendsRoutes);
 app.use('/api/data', dataRoutes);
 app.use('/api/settings', settingsRoutes);
@@ -116,11 +114,6 @@ if (process.env.ELECTRON_MODE) {
 // Route /api/refresh (non nested)
 import { refreshSmurfs } from './routes/smurfs.js';
 app.post('/api/refresh', refreshSmurfs);
-
-// Route de test
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'OK', timestamp: new Date().toISOString() });
-});
 
 // Démarrer le serveur après initialisation de la base de données
 async function startServer() {
