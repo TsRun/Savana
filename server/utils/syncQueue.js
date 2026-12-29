@@ -2,6 +2,8 @@
 // Les requêtes passent de toute façon une par une par le limiteur de riotApi.js :
 // une seule file garde l'ordre d'arrivée et donne un état lisible à l'interface.
 
+import { sqliteTime } from './sqliteTime.js';
+
 const handlers = {};   // kind -> async (id) => void
 const queue = [];      // { kind, id }
 let current = null;    // élément en cours
@@ -24,13 +26,6 @@ export function enqueueSync(kind, id) {
   if (same(current) || queue.some(same)) return;
   queue.push({ kind, id: numId });
   process();
-}
-
-/** Date SQLite (« 2026-12-29 10:00:00 », en UTC mais sans le dire) en millisecondes. */
-function sqliteTime(value) {
-  if (!value) return 0;
-  const text = String(value);
-  return Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/.test(text) ? `${text.slice(0, 19).replace(' ', 'T')}Z` : text) || 0;
 }
 
 /** Faut-il actualiser ce joueur automatiquement ? Un échec récent compte aussi, sinon il serait retenté sans fin. */

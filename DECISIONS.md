@@ -125,3 +125,8 @@
 - **Question** : un fichier de base vide était pris pour une première utilisation (comptes perdus sans message), et un fichier abîmé empêchait Savana de s'ouvrir, sans explication.
 - **Choix** : à chaque lancement, Savana vérifie la base puis en garde une seule copie, `smurfs.db.bak`. Une base sans compte ne remplace jamais cette copie. Si la base est illisible, Savana le dit et propose de reprendre la copie, sans rien changer avant l'accord. Le fichier abîmé est mis de côté, pas effacé.
 - **Effets pour l'utilisateur** : au pire, il perd les changements faits depuis le dernier lancement.
+
+## 2026-12-29 : un import n'efface rien
+
+- **Question** : importer un ancien export effaçait des identifiants, remplaçait des rangs récents, et créait des doublons si la clé Riot API avait changé.
+- **Choix** : pour un compte ou un ami déjà connu, le rang et les stats du fichier ne sont pris que s'ils sont plus récents. Un identifiant du fichier remplace l'actuel, sauf s'il est vide. L'ordre de la liste ne change pas, les nouveaux comptes vont à la fin. Si l'import échoue, rien n'est changé.

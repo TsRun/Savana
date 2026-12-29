@@ -2,6 +2,7 @@ import initSqlJs from 'sql.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import { config } from '../config.js';
+import { sqliteTime } from '../utils/sqliteTime.js';
 import { openDatabase, writeFlushed } from './dbFile.js';
 import { encrypt, decrypt, isEncrypted, encryptWithPassword, decryptWithPassword } from '../utils/crypto.js';
 
@@ -594,7 +595,7 @@ export function getUserPreferences(userId) {
 /**
  * Met à jour les préférences d'un utilisateur
  */
-export function updateUserPreferences(userId, statsPeriod, statsQueue, tourCompleted) {
+function writePreferences(userId, statsPeriod, statsQueue, tourCompleted) {
   const current = getUserPreferences(userId);
 
   const newPeriod = statsPeriod !== undefined ? statsPeriod : current.stats_period;
@@ -609,6 +610,10 @@ export function updateUserPreferences(userId, statsPeriod, statsQueue, tourCompl
       stats_queue = excluded.stats_queue,
       tour_completed = excluded.tour_completed
   `, [userId, newPeriod, newQueue, newTour]);
+}
+
+export function updateUserPreferences(userId, statsPeriod, statsQueue, tourCompleted) {
+  writePreferences(userId, statsPeriod, statsQueue, tourCompleted);
   saveDatabase();
 }
 
@@ -810,84 +815,111 @@ export function exportUserData(userId, password) {
 }
 
 /**
- * Importe des données exportées : upsert des smurfs et amis par PUUID,
- * mise à jour des préférences. Les secrets sont re-chiffrés à l'écriture.
+ * Associe chaque ligne du fichier à la ligne déjà en base. Le Riot ID ne sert qu'à défaut de PUUID :
+ * l'API Riot chiffre les PUUID selon la clé, un export fait avec une autre clé n'en partage aucun.
+ */
+function pairWithExisting(rows, existing) {
+  const sameId = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  const pairs = new Map(rows.map(row => [row, existing.find(e => e.puuid === row.puuid)]));
+  const taken = new Set(pairs.values());
+  for (const row of rows) {
+    if (pairs.get(row)) continue;
+    const match = existing.find(e => !taken.has(e) && sameId(e.pseudo, row.pseudo));
+    if (match) pairs.set(row, match);
+    taken.add(match);
+  }
+  return pairs;
+}
+
+/** Lignes utilisables du fichier, une seule par joueur. */
+const importable = (rows) => {
+  const seen = new Set();
+  return (rows || []).filter(r => r?.puuid && r.pseudo && !seen.has(r.puuid) && seen.add(r.puuid));
+};
+
+const statsText = (stats) => (stats && Object.keys(stats).length ? JSON.stringify(stats) : null);
+
+function setFields(table, id, fields) {
+  const names = Object.keys(fields);
+  if (names.length === 0) return;
+  db.run(`UPDATE ${table} SET ${names.map(n => `${n} = ?`).join(', ')} WHERE id = ?`, [...Object.values(fields), id]);
+}
+
+/**
+ * Importe des données exportées. Compte ou ami déjà connu : le fichier ne remplace le pseudo, le rang et
+ * les stats que s'il est plus récent, et jamais un identifiant par du vide. L'ordre de la liste reste.
+ * Tout passe, ou rien.
  * v2 : identifiants dans `secrets`, déchiffrés avec `password` (erreur
  * BAD_PASSWORD / PASSWORD_REQUIRED sinon, avant toute écriture).
  * v1 : identifiants en clair dans chaque compte (anciens exports).
  */
 export function importUserData(userId, data, password) {
-  let smurfCount = 0;
-  let friendCount = 0;
-
   const secrets = data.secrets
     ? JSON.parse(decryptWithPassword(data.secrets, password))
     : null;
+  const smurfs = importable(data.smurfs);
+  const friends = importable(data.friends);
 
-  const existingSmurfs = getUserSmurfs(userId);
-  for (const s of (data.smurfs || [])) {
-    if (!s.puuid || !s.pseudo) continue;
-    const statsJson = s.stats_json ? JSON.stringify(s.stats_json) : null;
-    const match = existingSmurfs.find(e => e.puuid === s.puuid);
-    // Identifiants absents du fichier : on garde ceux déjà en base
-    const creds = secrets ? secrets[s.puuid] : s;
-    const username = creds?.username ?? match?.username ?? '';
-    const pwd = creds?.password ?? match?.password ?? '';
-    const values = [
-      s.pseudo, encrypt(username), encrypt(pwd),
-      s.soloq_tier ?? null, s.soloq_rank ?? null, s.soloq_lp ?? 0, s.soloq_wins ?? 0, s.soloq_losses ?? 0,
-      s.flex_tier ?? null, s.flex_rank ?? null, s.flex_lp ?? 0, s.flex_wins ?? 0, s.flex_losses ?? 0,
-      s.level ?? 0, statsJson, s.sort_order ?? null, s.last_updated ?? null
-    ];
-
-    if (match) {
-      db.run(`
-        UPDATE smurfs SET
-          pseudo = ?, username = ?, password = ?,
-          soloq_tier = ?, soloq_rank = ?, soloq_lp = ?, soloq_wins = ?, soloq_losses = ?,
-          flex_tier = ?, flex_rank = ?, flex_lp = ?, flex_wins = ?, flex_losses = ?,
-          level = ?, stats_json = ?, sort_order = ?, last_updated = ?
-        WHERE id = ?
-      `, [...values, match.id]);
-    } else {
-      db.run(`
-        INSERT INTO smurfs (
-          user_id, puuid, pseudo, username, password,
-          soloq_tier, soloq_rank, soloq_lp, soloq_wins, soloq_losses,
-          flex_tier, flex_rank, flex_lp, flex_wins, flex_losses,
-          level, stats_json, sort_order, last_updated, session_key
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [userId, s.puuid, ...values, newSessionKey()]);
+  db.run('BEGIN');
+  try {
+    importSmurfs(userId, smurfs, secrets);
+    importFriends(userId, friends);
+    if (data.preferences) {
+      writePreferences(userId, data.preferences.stats_period, data.preferences.stats_queue, data.preferences.tour_completed);
     }
-    smurfCount++;
-  }
-
-  const existingFriends = getUserFriends(userId);
-  for (const f of (data.friends || [])) {
-    if (!f.puuid || !f.pseudo) continue;
-    const statsJson = f.stats_json ? JSON.stringify(f.stats_json) : null;
-    const match = existingFriends.find(e => e.puuid === f.puuid);
-    if (match) {
-      db.run('UPDATE friends SET pseudo = ?, stats_json = ?, last_updated = ? WHERE id = ?',
-        [f.pseudo, statsJson, f.last_updated ?? null, match.id]);
-    } else {
-      db.run('INSERT INTO friends (user_id, puuid, pseudo, stats_json, last_updated) VALUES (?, ?, ?, ?, ?)',
-        [userId, f.puuid, f.pseudo, statsJson, f.last_updated ?? null]);
-    }
-    friendCount++;
-  }
-
-  if (data.preferences) {
-    updateUserPreferences(
-      userId,
-      data.preferences.stats_period,
-      data.preferences.stats_queue,
-      data.preferences.tour_completed
-    );
+    db.run('COMMIT');
+  } catch (err) {
+    db.run('ROLLBACK');
+    throw err;
   }
 
   saveDatabase();
-  return { smurfs: smurfCount, friends: friendCount };
+  return { smurfs: smurfs.length, friends: friends.length };
+}
+
+function importSmurfs(userId, rows, secrets) {
+  const existing = getUserSmurfs(userId);
+  for (const [s, match] of pairWithExisting(rows, existing)) {
+    const creds = (secrets ? secrets[s.puuid] : s) || {};
+    const fields = {};
+    for (const name of ['username', 'password']) {
+      if (creds[name]) fields[name] = encrypt(creds[name]);
+      else if (!match) fields[name] = '';
+    }
+
+    if (!match || sqliteTime(s.last_updated) > sqliteTime(match.last_updated)) {
+      fields.pseudo = s.pseudo;
+      fields.last_updated = s.last_updated ?? null;
+      if (s.level) fields.level = s.level;
+      if (statsText(s.stats_json)) fields.stats_json = statsText(s.stats_json);
+      for (const queue of ['soloq', 'flex']) {
+        if (!s[`${queue}_tier`]) continue; // un rang connu ne s'efface pas
+        for (const part of ['tier', 'rank']) fields[`${queue}_${part}`] = s[`${queue}_${part}`] ?? null;
+        for (const part of ['lp', 'wins', 'losses']) fields[`${queue}_${part}`] = s[`${queue}_${part}`] ?? 0;
+      }
+    }
+
+    if (match) {
+      setFields('smurfs', match.id, fields);
+      continue;
+    }
+    // À côté de comptes existants, les nouveaux vont à la fin
+    Object.assign(fields, { user_id: userId, puuid: s.puuid, session_key: newSessionKey(), sort_order: existing.length ? null : s.sort_order ?? null });
+    const names = Object.keys(fields);
+    db.run(`INSERT INTO smurfs (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`, Object.values(fields));
+  }
+}
+
+function importFriends(userId, rows) {
+  for (const [f, match] of pairWithExisting(rows, getUserFriends(userId))) {
+    if (!match) {
+      db.run('INSERT INTO friends (user_id, puuid, pseudo, stats_json, last_updated) VALUES (?, ?, ?, ?, ?)',
+        [userId, f.puuid, f.pseudo, statsText(f.stats_json), f.last_updated ?? null]);
+    } else if (sqliteTime(f.last_updated) > sqliteTime(match.last_updated)) {
+      const stats = statsText(f.stats_json);
+      setFields('friends', match.id, { pseudo: f.pseudo, last_updated: f.last_updated, ...(stats && { stats_json: stats }) });
+    }
+  }
 }
 
 /**

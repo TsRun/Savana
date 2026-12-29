@@ -59,7 +59,7 @@ async function importData(file) {
     while (true) {
       const { action, data: values } = await showConfirm({
         title: 'Importer les données',
-        message: `Le fichier contient ${plural(data.smurfs?.length || 0, 'compte')} et ${plural(data.friends?.length || 0, 'ami')}. Ceux que tu as déjà seront mis à jour.`,
+        message: `Le fichier contient ${plural(data.smurfs?.length || 0, 'compte')} et ${plural(data.friends?.length || 0, 'ami')}. Pour ceux que tu as déjà, les données les plus récentes sont gardées, et aucun identifiant n\'est effacé.`,
         error,
         confirmText: 'Importer',
         inputs: isProtected ? [{ key: 'filePassword', label: 'Mot de passe choisi à l\'export', type: 'password' }] : []
