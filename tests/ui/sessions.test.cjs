@@ -70,7 +70,7 @@ test('« Session à refaire » finit par ouvrir LoL', async () => {
   await ui.reply('confirm', ui.signIn);
   await done;
   assert.ok(ui.calls.indexOf('openLeague') > ui.calls.indexOf('saveSession'), ui.calls.join(' '));
-  assert.match(ui.toasts().at(-1), /^success: LoL est ouvert sur Zephyr/);
+  assert.deepEqual(ui.toasts(), []);
 });
 
 test('session refusée par Riot : dit clairement, refaite, puis LoL ouvert', async () => {
@@ -81,10 +81,10 @@ test('session refusée par Riot : dit clairement, refaite, puis LoL ouvert', asy
   await done;
   assert.ok(!ui.calls.includes('launchRiotOnly'), 'Riot est déjà ouvert sur l\'écran de connexion');
   assert.deepEqual(ui.calls.filter(c => c === 'saveSession' || c === 'openLeague'), ['saveSession', 'openLeague']);
-  assert.match(ui.toasts().at(-1), /^success: LoL est ouvert/);
+  assert.deepEqual(ui.toasts(), []);
 });
 
-test('succès annoncé seulement si LoL est ouvert', async () => {
+test('LoL pas ouvert : c\'est dit', async () => {
   for (const reason of ['timeout', 'riot-silent', 'riot-closed']) {
     const ui = await setup({ session: { success: true, opened: false, reason } });
     const done = ui.sessions.connect(ui.account);
@@ -190,7 +190,7 @@ test('compte supprimé : ce qui n\'a pas pu être effacé du disque est dit', as
   const locked = () => ({ success: false, error: 'fichier utilisé' });
   const broken = () => { throw new Error('disque plein'); };
   for (const [desktop, expected] of [
-    [{}, /^success: Compte supprimé$/],
+    [{}, null],
     [{ deleteSession: locked }, /^error: Compte supprimé, mais pas sa session \(fichier utilisé\)$/],
     [{ setNote: broken }, /^error: Compte supprimé, mais pas sa note \(disque plein\)$/],
     [{ deleteSession: locked, setNote: broken }, /^error: Compte supprimé, mais pas sa session .* ni sa note/]
@@ -199,7 +199,8 @@ test('compte supprimé : ce qui n\'a pas pu être effacé du disque est dit', as
     const done = ui.accounts.deleteAccount(ui.account);
     await ui.reply('confirm');
     await done;
-    assert.match(ui.toasts().at(-1), expected);
+    if (expected) assert.match(ui.toasts().at(-1), expected);
+    else assert.deepEqual(ui.toasts(), []);
   }
 });
 
@@ -266,7 +267,7 @@ test('l\'âge d\'une session ne bloque jamais « Se connecter »', async () => {
 
   assert.equal(sessionHint({ hasSession: true, sessionSavedAt: daysOld(3) }), '');
   assert.equal(sessionHint({ hasSession: true, sessionSavedAt: daysOld(12) }), 'Session de 12 jours');
-  assert.equal(sessionHint({ hasSession: true, sessionRefused: true, sessionSavedAt: daysOld(12) }), 'Refusée par Riot');
+  assert.equal(sessionHint({ hasSession: true, sessionRefused: true, sessionSavedAt: daysOld(12) }), '');
   assert.equal(sessionHint({ hasSession: false }), '');
 });
 
@@ -296,7 +297,8 @@ test('Riot déconnecte le compte en route : reconnexion proposée, sans parler d
   assert.match(text, /s'est déconnecté/);
   assert.doesNotMatch(text, /refuse/);
   await done;
-  assert.match(ui.toasts().at(-1), /^success: LoL est ouvert/);
+  assert.ok(ui.calls.includes('openLeague'));
+  assert.deepEqual(ui.toasts(), []);
 });
 
 test('LoL ouvert avec une session refusée avant : la marque disparaît, la session est renouvelée', async () => {
@@ -327,5 +329,5 @@ test('LoL pas ouvert : aucun renouvellement, et un renouvellement en échec ne d
   await failing.reply('confirm');
   await done;
   await tick();
-  assert.deepEqual(failing.toasts(), ['success: LoL est ouvert sur Zephyr']);
+  assert.deepEqual(failing.toasts(), []);
 });

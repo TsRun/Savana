@@ -4,30 +4,27 @@
       LoL ne peut rien enregistrer. Clic droit sur {{ lol.readOnlyFile }}, Propriétés, décoche « Lecture seule ».
     </p>
 
-    <EmptyState v-if="!lol.mine" title="Aucun réglage enregistré" :text="lol.feedback?.text || lol.blocked.save || ''">
-      <button type="button" class="btn btn-main" :disabled="!!lol.blocked.save || !!lol.busy" @click="lol.save()">Prendre ceux {{ ofConnected }}</button>
+    <EmptyState v-if="!lol.mine" title="Aucun réglage enregistré" :text="lol.feedback?.text || ''">
+      <button type="button" class="btn btn-main" :disabled="!!lol.blocked.save || !!lol.busy" :title="lol.blocked.save || undefined" @click="lol.save()">Prendre ceux {{ ofConnected }}</button>
     </EmptyState>
 
     <template v-else>
       <header>
         <div class="title">
           <h1>Mes réglages</h1>
-          <p class="sub" :class="{ 'is-warning': lol.mine.edited }">{{ lol.mine.edited ? `${plural(lol.mine.edited, 'changement')} à appliquer` : `Pris sur ${splitRiotId(lol.mine.riotId).name}` }}</p>
+          <p class="sub" :class="lol.feedback ? TONES[lol.feedback.tone] : 'is-warning'" role="status">{{ lol.feedback?.text || (lol.mine.edited ? `${plural(lol.mine.edited, 'changement')} à appliquer` : '') }}</p>
         </div>
         <button v-if="lol.mine.previous.length" type="button" class="btn btn-plain" :aria-expanded="versionsOpen" @click="versionsOpen = !versionsOpen">Anciennes versions</button>
-        <button type="button" class="btn btn-plain" :disabled="!!lol.blocked.save || !!lol.busy" :aria-describedby="reason ? reasonId : undefined" @click="lol.save()">Prendre ceux {{ ofConnected }}</button>
-        <button type="button" class="btn btn-main" :disabled="!!lol.blocked.apply || !!lol.busy" :aria-describedby="reason ? reasonId : undefined" @click="lol.apply()">
+        <button type="button" class="btn btn-plain" :disabled="!!lol.blocked.save || !!lol.busy" :title="lol.blocked.save || undefined" @click="lol.save()">Prendre ceux {{ ofConnected }}</button>
+        <button type="button" class="btn btn-main" :disabled="!!lol.blocked.apply || !!lol.busy" :title="lol.blocked.apply || undefined" @click="lol.apply()">
           {{ lol.busy === 'apply' ? 'Application en cours' : lol.connected ? `Appliquer sur ${connectedName}` : 'Appliquer' }}
         </button>
       </header>
-      <!-- Toujours une ligne : rien ne bouge quand le résultat arrive -->
-      <p :id="reasonId" class="status hint" :class="lol.feedback && TONES[lol.feedback.tone]" role="status">{{ lol.feedback?.text || reason }}</p>
 
       <section class="auto">
         <div class="line">
           <div class="what">
             <p :id="autoId">Appliquer automatiquement</p>
-            <p class="sub">À chaque connexion et à chaque changement, hors partie</p>
             <p v-if="lol.automatic && lol.autoResult?.type === 'error'" class="sub is-bad">{{ splitRiotId(lol.autoResult.riotId).name }} : {{ lol.autoResult.error }}</p>
           </div>
           <button type="button" class="btn-text" :aria-expanded="membersOpen" @click="membersOpen = !membersOpen">{{ includedCount }} compte{{ includedCount > 1 ? 's' : '' }} sur {{ lol.members.length }}</button>
@@ -75,7 +72,7 @@
                 @wait="wait(row.id, $event)" @edit="lol.edit" @undo="lol.undo" />
             </ul>
           </section>
-          <EmptyState v-if="!groups.length" title="Aucun réglage trouvé" text="Les graphismes se règlent dans LoL.">
+          <EmptyState v-if="!groups.length" title="Aucun réglage trouvé">
             <button type="button" class="btn btn-plain" @click="search = ''">Effacer la recherche</button>
           </EmptyState>
         </div>
@@ -103,7 +100,6 @@ const { search } = useAccounts();
 
 const TONES = { success: 'is-good', warning: 'is-warning', error: 'is-bad' };
 const autoId = useId();
-const reasonId = useId();
 const versionsOpen = ref(false);
 const membersOpen = ref(false);
 
@@ -112,7 +108,6 @@ const ofConnected = computed(() => {
   if (!props.lol.connected) return 'du compte connecté';
   return /^[aeiouyhàâéèêëîïôœùûü]/i.test(connectedName.value) ? `d'${connectedName.value}` : `de ${connectedName.value}`;
 });
-const reason = computed(() => props.lol.blocked.apply || '');
 const includedCount = computed(() => props.lol.members.filter(m => m.included).length);
 
 // === RÉGLAGES MONTRÉS ===
@@ -168,13 +163,15 @@ onMounted(() => { if (props.lol.mine) props.lol.loadPage(); });
 <style scoped>
 .lol { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 1240px; margin: 0 auto; padding: 18px 20px 0; }
 .banner { padding-bottom: 12px; overflow-wrap: anywhere; }
-header { display: flex; align-items: center; gap: 8px; }
-.title { flex: 1; min-width: 0; }
-h1 { font-size: 20px; }
+/* Deux lignes d'état tiennent à côté du titre : rien ne bouge quand un résultat arrive */
+header { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-bottom: 12px; }
+.title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; }
+.title .sub { min-width: 0; overflow-wrap: anywhere; }
+h1 { flex: none; font-size: 20px; }
 header .btn[aria-expanded='true'] { background: var(--line); }
 header .btn { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
-.title .is-warning { color: var(--amber); }
-.status { min-height: 30px; padding: 5px 0; text-align: right; overflow-wrap: anywhere; }
+.sub.is-good { color: var(--green); }
+.sub.is-warning { color: var(--amber); }
 .auto { padding: 10px 14px; border-radius: var(--radius-m); background: var(--surface); }
 .line { display: flex; align-items: center; gap: 16px; }
 .what { flex: 1; min-width: 0; }

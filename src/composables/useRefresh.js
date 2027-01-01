@@ -3,7 +3,6 @@ import { useApi } from './useApi';
 import { useToasts } from './useToasts';
 import { useAccounts } from './useAccounts';
 import { useFriends } from './useFriends';
-import { QUEUES } from '../utils/riot';
 import { plural } from '../utils/dates';
 
 const { TIMEOUT_MS, request } = useApi();
@@ -114,8 +113,7 @@ async function refreshAccounts(force = false) {
     if (timedOut) showToast('Actualisation toujours en cours', 'info');
     else if (force && accounts.value.length) {
       const updated = accounts.value.some(a => a.last_updated !== dates.get(a.id));
-      if (updated) showToast('Comptes à jour', 'success');
-      else showToast(`Aucun compte actualisé : ${REFUSED}`, 'error');
+      if (!updated) showToast(`Aucun compte actualisé : ${REFUSED}`, 'error');
     }
   } catch (err) {
     showToast(`Actualisation impossible : ${err.message}`, 'error');
@@ -129,18 +127,14 @@ async function refreshMissingAccounts() {
   const wanted = queue.value;
   const missing = accounts.value.filter(a => a.StatsState === 'pending').map(a => a.id);
   if (!missing.length) return;
-  showToast(`Calcul des statistiques ${QUEUES[wanted]}`, 'info');
   await Promise.all(missing.map(id => request(`/smurfs/${id}/refresh`, { method: 'POST', timeout: TIMEOUT_MS, body: { queue: wanted } }).catch(() => {})));
-  const { timedOut } = await waitUntilDone(anyActive(activeAccounts, missing));
+  await waitUntilDone(anyActive(activeAccounts, missing));
   await fetchAccounts();
-  if (!timedOut && queue.value === wanted && !accounts.value.some(a => a.StatsState === 'pending')) {
-    showToast('Statistiques à jour', 'success');
-  }
 }
 
 // === AMIS ===
 
-/** Actualise des amis (tous par défaut) pour la file affichée. quiet : succès non annoncé. auto : saute les amis actualisés il y a peu. */
+/** Actualise des amis (tous par défaut) pour la file affichée. quiet : ne dit pas qu'aucun ami n'a été actualisé. auto : saute les amis actualisés il y a peu. */
 async function refreshFriends(ids = friends.value.map(f => f.id), { quiet = false, auto = false } = {}) {
   if (!ids.length) return;
   const dates = () => friends.value.filter(f => ids.includes(f.id)).map(f => f.last_updated).join();
@@ -151,9 +145,7 @@ async function refreshFriends(ids = friends.value.map(f => f.id), { quiet = fals
   const { timedOut } = await waitUntilDone(anyActive(activeFriends, ids));
   await fetchFriends({ silent: true });
   if (failed.length) showToast(`${plural(failed.length, 'ami')} non actualisé${failed.length > 1 ? 's' : ''} : ${failed[0].reason.message}`, 'error');
-  else if (timedOut || quiet) return;
-  else if (dates() === before) showToast(`Aucun ami actualisé : ${REFUSED}`, 'error');
-  else showToast(ids.length > 1 ? 'Amis à jour' : 'Ami à jour', 'success');
+  else if (!timedOut && !quiet && dates() === before) showToast(`Aucun ami actualisé : ${REFUSED}`, 'error');
 }
 
 /** Actualise les amis dont les statistiques n'ont jamais été calculées pour la file affichée. */

@@ -133,7 +133,6 @@ async function deleteAccount(account) {
     await saveNote(account, '').catch(err => left.push(`sa note (${err.message})`));
   }
   if (left.length) showToast(`Compte supprimé, mais pas ${left.join(' ni ')}`, 'error');
-  else showToast('Compte supprimé', 'success');
   await fetchAccounts();
 }
 

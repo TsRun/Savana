@@ -34,10 +34,9 @@ export const sessionState = (account) => {
   return account.sessionRefused ? 'refused' : 'ok';
 };
 
-/** Indication sous le bouton de la ligne, '' s'il n'y a rien à dire. */
+/** Âge d'une vieille session, sous le bouton de la ligne. '' s'il n'y a rien à dire. */
 export const sessionHint = (account) => {
-  if (sessionState(account) === 'refused') return 'Refusée par Riot';
-  const age = account.hasSession ? daysAgo(account.sessionSavedAt) : null;
+  const age = sessionState(account) === 'ok' ? daysAgo(account.sessionSavedAt) : null;
   return age > SESSION_OLD_DAYS ? `Session de ${age} jours` : '';
 };
 
@@ -163,8 +162,6 @@ const waitForLeague = async (open) => {
   }
 };
 
-const announceOpened = (name) => showToast(`LoL est ouvert sur ${name}`, 'success');
-
 /** Une fois LoL ouvert, garde la session que Riot renouvelle. En arrière-plan : un échec laisse la copie d'avant. */
 const renewSession = (account) => desktop.renewSession(account.SessionKey)
   .then(({ renewed }) => (renewed ? fetchAccounts() : null))
@@ -178,10 +175,7 @@ const openSession = async (account) => {
   try {
     const result = await waitForLeague(() => desktop.loadSession(account.SessionKey));
     await fetchAccounts(); // session refusée, ou qui ne l'est plus
-    if (result === 'opened') {
-      announceOpened(name);
-      renewSession(account);
-    }
+    if (result === 'opened') renewSession(account);
     if (result === 'session-refused') await signInAndOpen(account, 'Riot refuse la session enregistrée.');
     if (result === 'signed-out') await signInAndOpen(account, 'Riot s\'est déconnecté avant d\'ouvrir LoL.');
   } catch (err) {
@@ -203,17 +197,13 @@ const storeAndOpen = async (account) => {
   const name = accountName(account);
   try {
     await storeSession(account, { ask: true });
-    showToast(`Session de ${name} enregistrée`, 'success');
   } catch (err) {
     return showToast(`Session de ${name} non enregistrée : ${err.message}`, 'error');
   }
   await fetchAccounts();
   try {
     const result = await waitForLeague(() => desktop.openLeague());
-    if (result === 'opened') {
-      announceOpened(name);
-      renewSession(account);
-    }
+    if (result === 'opened') renewSession(account);
     // Pas de nouvelle fenêtre : l'utilisateur vient de se connecter, il tournerait en rond
     if (TO_SIGN_IN.includes(result)) announceNotOpened(name, 'Riot n\'est connecté à aucun compte');
   } catch (err) {
@@ -233,7 +223,7 @@ async function redoSession(account) {
     if (login.account?.id !== account.id) {
       const { action } = await showConfirm({
         title: `Refaire la session de ${name} ?`,
-        message: 'Riot et LoL vont se fermer, puis tu te connectes dans Riot.',
+        message: 'Riot et LoL vont se fermer.',
         confirmText: 'Ouvrir Riot',
         thirdText: account.hasSession ? 'Essayer la session actuelle' : ''
       });
@@ -269,7 +259,6 @@ async function forgetSession(account) {
   try {
     const res = await desktop.deleteSession(account.SessionKey);
     if (!res.success) throw new Error(res.error || 'erreur inconnue');
-    showToast(`Session de ${name} effacée`, 'success');
   } catch (err) {
     showToast(`Session non effacée : ${err.message}`, 'error');
   }
@@ -281,7 +270,7 @@ async function signOut() {
   if (!desktop) return showToast(DESKTOP_ONLY, 'error');
   const ok = await confirmed({
     title: 'Se déconnecter de Riot ?',
-    message: 'Riot et LoL vont se fermer. Tes sessions enregistrées restent.',
+    message: 'Riot et LoL vont se fermer.',
     confirmText: 'Se déconnecter',
     type: 'danger'
   });
@@ -334,7 +323,7 @@ async function redoAllSessions() {
   if (!accounts.value.length) return showToast('Aucun compte enregistré', 'error');
   const ok = await confirmed({
     title: 'Refaire toutes les sessions ?',
-    message: 'Riot et LoL vont se fermer. Si une session ne marche plus, tu te connectes dans Riot.',
+    message: 'Riot et LoL vont se fermer.',
     confirmText: 'Commencer'
   });
   if (!ok) return;

@@ -65,7 +65,7 @@ test('chaque requête de l\'actualisation a un délai maximal', async (t) => {
 });
 
 for (const refused of [true, false]) {
-  test(refused ? 'Riot refuse tout : ni « Comptes à jour » ni « Amis à jour »' : 'données reçues : « à jour » est annoncé', async (t) => {
+  test(refused ? 'Riot refuse tout : c\'est dit' : 'données reçues : aucun message', async (t) => {
     let date = '2026-01-01 10:00:00';
     const ui = await setup(t, (url) => {
       if (url.endsWith('refresh-status')) return { queued: [], current: null, refreshing: [] };
@@ -73,17 +73,18 @@ for (const refused of [true, false]) {
       if (url.endsWith('/smurfs') || url.endsWith('/friends')) return [{ id: 1, Pseudo: 'Zephyr#EUW', pseudo: 'Zephyr#EUW', last_updated: date }];
       return {};
     });
-    for (const [refresh, good, bad] of [[() => ui.refreshAccounts(true), /Comptes à jour/, /Aucun compte actualisé/], [() => ui.refreshFriends(), /Ami à jour/, /Aucun ami actualisé/]]) {
+    for (const [refresh, problem] of [[() => ui.refreshAccounts(true), /Aucun compte actualisé/], [() => ui.refreshFriends(), /Aucun ami actualisé/]]) {
       date = '2026-01-01 10:00:00';
       await ui.load();
       const done = refresh();
-      let message; // un succès disparaît vite
+      let message; // un message disparaît tout seul
       for (let i = 0; i < 20 && !message; i++) {
         await elapse(t, 500, 500);
         message = ui.toasts().at(-1);
       }
       await done;
-      assert.match(message, refused ? bad : good);
+      if (refused) assert.match(message, problem);
+      else assert.equal(message, undefined);
       await elapse(t, 15000);
     }
   });

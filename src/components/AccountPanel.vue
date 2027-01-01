@@ -183,7 +183,6 @@ const save = async () => {
     }
     if (noteChanged.value) await saveNote(props.account, note.value);
     reset();
-    showToast('Modifications enregistrées', 'success');
   } catch (err) {
     showToast(`Modifications non enregistrées : ${err.message}`, 'error');
   } finally {

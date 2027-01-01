@@ -21,7 +21,7 @@ const askRiotKey = async (current) => {
       title: 'Clé API Riot',
       message: current
         ? `Clé actuelle : ${current}`
-        : 'Pour lire les rangs. Crée la tienne sur developer.riotgames.com.',
+        : 'Crée la tienne sur developer.riotgames.com.',
       error,
       confirmText: 'Enregistrer',
       cancelText: current ? 'Annuler' : 'Plus tard',

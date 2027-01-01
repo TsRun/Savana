@@ -1,7 +1,7 @@
 <template>
   <AppDialog v-if="dialog" :key="dialog.title + dialog.error" :title="dialog.title" :locked="dialog.locked" @close="answer('cancel')">
     <form @submit.prevent="answer('confirm')">
-      <p class="message">{{ dialog.message }}</p>
+      <p v-if="dialog.message" class="message">{{ dialog.message }}</p>
       <p v-if="dialog.error" class="is-bad" role="alert">{{ dialog.error }}</p>
 
       <div v-for="(input, i) in dialog.inputs" :key="input.key" class="field">
@@ -19,7 +19,6 @@
           </button>
         </div>
       </div>
-      <p v-if="hasCredentials" class="sub">Ctrl+U et Ctrl+P les copient, même dans Riot.</p>
       <p class="sr-only" role="status">{{ copied ? 'Copié' : '' }}</p>
 
       <div class="actions">

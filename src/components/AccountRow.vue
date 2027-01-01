@@ -23,13 +23,13 @@
     </div>
     <div class="cell">
       <ChampionIcons v-if="account.Stats?.best_champions?.length" :stats="account.Stats" />
-      <div v-else-if="rank && account.StatsState === 'pending'" class="sub">À calculer</div>
     </div>
     <div class="action">
       <span v-if="connected" class="connected"><span class="dot"></span>Connecté</span>
       <button v-else-if="session === 'ok'" type="button" class="btn btn-go" :disabled="locked" :aria-label="`Se connecter à ${id.name}`" @click="emit('connect')">Se connecter</button>
-      <button v-else type="button" class="btn redo" :disabled="locked" :aria-label="`Refaire la session de ${id.name}`" @click="emit('redo')">Session à refaire</button>
-      <div v-if="hint && !connected" class="sub ellipsis hint-line" :title="hintDetail">{{ hint }}</div>
+      <button v-else type="button" class="btn redo" :disabled="locked" :title="session === 'refused' ? 'Refusée par Riot' : undefined"
+        :aria-label="`Refaire la session de ${id.name}`" @click="emit('redo')">Session à refaire</button>
+      <div v-if="hint && !connected" class="sub ellipsis hint-line">{{ hint }}</div>
     </div>
     <AppIcon v-if="syncing" name="sync" :size="13" class="syncing spin" />
     <span v-if="syncing" class="sr-only">Actualisation en cours</span>
@@ -60,9 +60,6 @@ const rank = computed(() => shownRank(props.account, props.queue));
 const wins = computed(() => record(accountRank(props.account, props.queue), props.account.Stats));
 const session = computed(() => sessionState(props.account));
 const hint = computed(() => sessionHint(props.account));
-const hintDetail = computed(() => (session.value === 'refused'
-  ? 'À réessayer depuis le panneau du compte'
-  : 'Elle marche peut-être encore'));
 </script>
 
 <style scoped>

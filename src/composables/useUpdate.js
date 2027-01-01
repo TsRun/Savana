@@ -7,16 +7,14 @@ const { showToast } = useToasts();
 const update = ref(null);
 
 window.electronAPI?.onUpdateStatus((next) => {
-  const before = update.value;
   if (next.status === 'error') {
     // Sans téléchargement en cours, c'est la recherche qui a échoué : rien n'est affiché, rien à dire
-    if (before?.status !== 'downloading') return;
+    if (update.value?.status !== 'downloading') return;
     update.value = null;
     showToast('Mise à jour non téléchargée, nouvel essai plus tard', 'error');
     return;
   }
-  update.value = { ...before, ...next };
-  if (next.status === 'ready' && before?.status !== 'ready') showToast('Mise à jour prête', 'success');
+  update.value = { ...update.value, ...next };
 });
 
 export const useUpdate = () => ({ update });

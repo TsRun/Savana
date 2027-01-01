@@ -37,7 +37,7 @@ import { useApi } from '../composables/useApi';
 import { useAccounts } from '../composables/useAccounts';
 import { notLoggedIn, useSessions } from '../composables/useSessions';
 
-// added : { riotId, withSession }
+// added : Riot ID du compte ajouté
 const emit = defineEmits(['close', 'added']);
 const { request } = useApi();
 const { desktop } = useAccounts();
@@ -72,7 +72,7 @@ const add = (fullRiotId) => request('/smurfs', {
 const submit = () => run('add', async () => {
   if (!riotId.value) throw new Error('Indique le nom et le tag.');
   await add(riotId.value);
-  return { riotId: riotId.value, withSession: false };
+  return riotId.value;
 });
 
 const importConnected = () => run('import', async () => {
@@ -87,7 +87,7 @@ const importConnected = () => run('import', async () => {
   });
   const saved = await desktop.saveSession(SessionKey);
   if (!saved.success) throw new Error(`Compte ajouté, mais pas sa session : ${saved.error}`);
-  return { riotId: fullRiotId, withSession: true };
+  return fullRiotId;
 });
 </script>
 

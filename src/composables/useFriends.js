@@ -28,14 +28,12 @@ async function fetchFriends({ silent = false } = {}) {
 async function deleteFriend(friend) {
   const ok = await confirmed({
     title: `Retirer ${splitRiotId(friend.pseudo).name} ?`,
-    message: 'Rien ne change dans LoL.',
     confirmText: 'Retirer',
     type: 'danger'
   });
   if (!ok) return;
   try {
     await request(`/friends/${friend.id}`, { method: 'DELETE' });
-    showToast('Ami retiré', 'success');
   } catch (err) {
     showToast(`Ami non retiré : ${err.message}`, 'error');
   }

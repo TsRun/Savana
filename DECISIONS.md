@@ -179,3 +179,9 @@
 - **Question** : l'application expliquait trop, l'essentiel se perdait dans les phrases d'aide.
 - **Choix** : une aide n'apparaît que si elle sert maintenant. Actualiser et Options deviennent des icônes, les confirmations tiennent en une phrase, la visite passe de 6 à 4 étapes. Règles dans `docs/DESIGN.md`, section Texte.
 - **Ce qui reste écrit** : étiquettes des champs, raison d'un bouton inactif, marche à suivre après une erreur, effet définitif d'une suppression, fermeture de Riot et LoL.
+
+## 2027-01-01 : supprimer les explications plutôt que les raccourcir
+
+- **Question** : des phrases courtes restaient inutiles, et l'état d'un bouton inactif occupait une ligne permanente.
+- **Choix** : trois cas seulement justifient un texte (section Texte de `docs/DESIGN.md`), ce qui remplace la règle précédente. La raison d'un bouton inactif passe au survol, les réussites déjà visibles ne sont plus annoncées, et « Automatique » disparaît du panneau quand le mode automatique est coupé.
+- **Visite** : une seule carte au premier lancement, « Ne te déconnecte jamais dans Riot », la seule chose impossible à deviner. « Revoir la visite guidée » quitte le menu Options.

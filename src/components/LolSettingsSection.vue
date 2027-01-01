@@ -1,18 +1,12 @@
 <template>
   <section class="settings">
     <h3>Réglages LoL</h3>
-    <button type="button" class="btn btn-main btn-wide" :disabled="!!lol.applyBlocked || !!lol.busy" :aria-describedby="lol.applyBlocked ? hintId : undefined" @click="lol.apply()">
+    <button type="button" class="btn btn-main btn-wide" :disabled="!!lol.applyBlocked || !!lol.busy" :title="lol.applyBlocked || undefined" @click="lol.apply()">
       {{ lol.busy === 'apply' && lol.isSelected ? 'Application en cours' : 'Appliquer mes réglages' }}
     </button>
-    <p v-if="lol.applyBlocked" :id="hintId" class="hint">{{ lol.applyBlocked }}</p>
-
-    <div class="auto">
-      <div>
-        <p :id="autoId">Automatique</p>
-        <p v-if="!lol.automatic" :id="autoHintId" class="sub">À activer dans l'onglet Réglages LoL</p>
-      </div>
-      <AppSwitch :on="lol.automatic && lol.isSelectedIncluded" :disabled="!lol.automatic" :aria-labelledby="autoId"
-        :aria-describedby="lol.automatic ? undefined : autoHintId" @change="lol.setSelectedIncluded" />
+    <div v-if="lol.automatic" class="auto">
+      <p :id="autoId">Automatique</p>
+      <AppSwitch :on="lol.isSelectedIncluded" :aria-labelledby="autoId" @change="lol.setSelectedIncluded" />
     </div>
     <p v-if="lol.feedback" class="hint" :class="TONES[lol.feedback.tone]" role="status">{{ lol.feedback.text }}</p>
 
@@ -42,9 +36,7 @@ import { dayLabel, momentLabel } from '../utils/dates';
 defineProps({ lol: { type: Object, required: true } });
 
 const TONES = { success: 'is-good', warning: 'is-warning', error: 'is-bad' };
-const hintId = useId();
 const autoId = useId();
-const autoHintId = useId();
 const open = ref(false);
 </script>
 

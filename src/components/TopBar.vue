@@ -24,7 +24,7 @@
     <button v-if="view !== 'settings'" type="button" class="bar-btn icon" :disabled="refreshing" aria-label="Actualiser" data-tip="Actualiser (Ctrl+R)" @click="emit('refresh')">
       <AppIcon name="sync" :class="{ spin: refreshing }" />
     </button>
-    <OptionsMenu @tour="emit('tour')" />
+    <OptionsMenu />
     <button v-if="view !== 'settings'" type="button" class="bar-btn add" @click="emit('add')"><AppIcon name="plus" />Ajouter</button>
 
     <div v-if="windowButtons" class="window">
@@ -44,7 +44,7 @@ import { QUEUES } from '../utils/riot';
 
 // Sert aussi de barre de titre : la fenêtre se déplace en la tirant
 defineProps({ refreshing: Boolean, update: { type: Object, default: null } });
-const emit = defineEmits(['queue', 'refresh', 'add', 'tour', 'install']);
+const emit = defineEmits(['queue', 'refresh', 'add', 'install']);
 const view = defineModel('view', { type: String, required: true });
 
 const { desktop, queue, search } = useAccounts();

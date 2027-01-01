@@ -33,7 +33,6 @@
           </div>
           <div class="cell">
             <ChampionIcons v-if="player.stats?.best_champions?.length" :stats="player.stats" show-winrate />
-            <div v-else-if="player.pending" class="sub">À calculer</div>
           </div>
           <div class="actions">
             <template v-if="!player.mine">
@@ -98,13 +97,12 @@ const players = computed(() => {
     key: `friend-${f.id}`, id: f.id, friend: f, riotId: f.pseudo, updatedAt: f.last_updated,
     rank: f.stats_json?.[queue.value],
     stats: f.stats_json?.stats_by_queue?.[queue.value] || null,
-    pending: !(queue.value in (f.stats_json?.stats_by_queue || {})),
     syncing: activeFriends.value.has(f.id)
   }));
   if (withMine.value) {
     list.push(...accounts.value.map(a => player({
       key: `mine-${a.id}`, mine: true, riotId: a.Pseudo, updatedAt: a.last_updated,
-      rank: accountRank(a, queue.value), stats: a.Stats, pending: a.StatsState === 'pending'
+      rank: accountRank(a, queue.value), stats: a.Stats
     })));
   }
   return list

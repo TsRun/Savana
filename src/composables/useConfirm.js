@@ -16,7 +16,7 @@ function showConfirm(options) {
     resolveDialog = resolve;
     const inputs = options.inputs || [];
     dialog.value = {
-      confirmText: 'Confirmer', cancelText: 'Annuler', thirdText: '', error: '', type: 'info', locked: false,
+      confirmText: 'Confirmer', cancelText: 'Annuler', thirdText: '', message: '', error: '', type: 'info', locked: false,
       ...options,
       inputs,
       values: Object.fromEntries(inputs.map(i => [i.key, i.value || '']))

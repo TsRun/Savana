@@ -23,5 +23,4 @@ const emit = defineEmits(['change']);
 }
 .switch[aria-checked='true'] { background: var(--green-bg-hover); }
 .switch[aria-checked='true']::after { translate: 16px; background: var(--green-text); }
-.switch:disabled { opacity: 0.45; }
 </style>

@@ -77,7 +77,7 @@ Three processes work together:
 - LoL relaunches wait 4, 8 then 16 s, three at most (`league-closed`), never while LoL runs (processes are read again right before acting) or while Riot says it is updating LoL (`isLeagueUpdating`, silence means no).
 - `{userData}/launch.log` (`electron/launchLog.cjs`, 100 KB at most) keeps the steps, HTTP codes and Riot/LoL processes seen. Only fixed texts go in: no account, path, port nor error message.
 - LoL is open when its window process (`LeagueClientUx.exe`) stays up, never on `LeagueClient.exe` alone.
-- `load-session` and `open-league` return `{ success, opened, reason }`. Success is only announced on `opened`; `session-refused` leads to a manual login, then `open-league`.
+- `load-session` and `open-league` return `{ success, opened, reason }`. Only a failure is announced: on `opened`, the LoL window and the "Connecté" row say it; `session-refused` leads to a manual login, then `open-league`.
 - Every account switch opens LoL. Only "Refaire toutes les sessions" (`load-session-riot-only`) stops at Riot.
 - A session is only saved for the account Riot says is logged in (`storeSession`). `readRiotAccount` gives the local PUUID and Riot ID, `POST /api/smurfs/identify` finds the Savana account. The local PUUID rarely equals the stored one (the Riot API encrypts PUUIDs per key), so a mismatch alone never means another account. Never read the Riot ID from Riot's logs.
 - `electron/sessionStore.cjs` owns the saved sessions (atomic writes). `load-session` marks a file as refused (`refused.json` next to it, tied to its mtime) only on `session-refused` while online. Saving a session or opening LoL clears the mark. Any other failure, `signed-out` included (Riot had accepted the account first), never marks.

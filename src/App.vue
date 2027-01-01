@@ -1,6 +1,6 @@
 <template>
   <TopBar v-model:view="view" :refreshing="isRefreshing" :update="update"
-    @queue="changeQueue" @refresh="refresh" @add="adding = true" @tour="startTour" @install="desktop.installUpdate()" />
+    @queue="changeQueue" @refresh="refresh" @add="adding = true" @install="desktop.installUpdate()" />
 
   <AccountsView v-if="view === 'accounts'" :lol="lol" :loading="starting" @add="adding = true" @retry="start" />
   <FriendsView v-else-if="view === 'friends'" @add="adding = true" />
@@ -15,7 +15,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import AccountsView from './components/AccountsView.vue';
 import AddAccountDialog from './components/AddAccountDialog.vue';
 import AddFriendDialog from './components/AddFriendDialog.vue';
@@ -35,7 +35,6 @@ import { useRefresh } from './composables/useRefresh';
 import { useRiotKey } from './composables/useRiotKey';
 import { useToasts } from './composables/useToasts';
 import { useUpdate } from './composables/useUpdate';
-import { splitRiotId } from './utils/riot';
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 const TOUR_DELAY_MS = 1500;
@@ -57,11 +56,11 @@ const isRefreshing = computed(() => (view.value === 'friends' ? activeFriends.va
 
 // === DÉMARRAGE ===
 
-let tourSeen = true;
 let autoRefresh;
 
 async function start() {
   starting.value = true;
+  let tourSeen;
   try {
     await initApi();
     const { preferences } = await request('/auth/me');
@@ -77,7 +76,7 @@ async function start() {
   starting.value = false;
 
   await checkRiotKey();
-  if (!tourSeen) setTimeout(startTour, TOUR_DELAY_MS);
+  if (!tourSeen) setTimeout(() => { touring.value = true; }, TOUR_DELAY_MS);
   clearInterval(autoRefresh);
   autoRefresh = setInterval(() => {
     if (!hasKey.value || isRefreshing.value) return;
@@ -90,18 +89,9 @@ async function start() {
 const savePreferences = (preferences) => request('/preferences', { method: 'PUT', body: preferences })
   .catch(err => showToast(`Préférence non enregistrée : ${err.message}`, 'error'));
 
-/** La visite montre surtout l'onglet des comptes. */
-async function startTour() {
-  view.value = 'accounts';
-  await nextTick();
-  touring.value = true;
-}
-
-async function finishTour() {
+function finishTour() {
   touring.value = false;
-  if (tourSeen) return;
-  tourSeen = true;
-  await savePreferences({ tour_completed: true });
+  return savePreferences({ tour_completed: true });
 }
 
 // === BARRE DU HAUT : agit sur l'onglet affiché ===
@@ -136,19 +126,16 @@ const onKeydown = (event) => {
 
 // === AJOUTS ===
 
-async function onAccountAdded({ riotId, withSession }) {
+async function onAccountAdded(riotId) {
   adding.value = false;
-  const { name } = splitRiotId(riotId);
-  showToast(withSession ? `${name} ajouté avec sa session` : `${name} ajouté`, 'success');
   await fetchAccounts();
   const added = accounts.value.find(a => a.Pseudo?.toLowerCase() === riotId.toLowerCase());
   if (added) selectedId.value = added.id;
   refreshAccounts();
 }
 
-async function onFriendAdded(riotId) {
+async function onFriendAdded() {
   adding.value = false;
-  showToast(`${splitRiotId(riotId).name} ajouté`, 'success');
   await fetchFriends({ silent: true });
   refreshMissingFriends();
 }

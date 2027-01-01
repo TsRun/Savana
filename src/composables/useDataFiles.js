@@ -17,7 +17,7 @@ const askExportPassword = async () => {
   while (true) {
     const { action, data } = await showConfirm({
       title: 'Exporter les données',
-      message: 'Sans ce mot de passe, les identifiants du fichier sont perdus. Notes et sessions ne sont pas exportées.',
+      message: 'Sans ce mot de passe, les identifiants du fichier sont perdus.',
       error,
       confirmText: 'Exporter',
       inputs: [
@@ -59,7 +59,7 @@ async function importData(file) {
     while (true) {
       const { action, data: values } = await showConfirm({
         title: 'Importer les données',
-        message: `${plural(data.smurfs?.length || 0, 'compte')} et ${plural(data.friends?.length || 0, 'ami')}. Les données les plus récentes sont gardées.`,
+        message: `${plural(data.smurfs?.length || 0, 'compte')} et ${plural(data.friends?.length || 0, 'ami')}`,
         error,
         confirmText: 'Importer',
         inputs: isProtected ? [{ key: 'filePassword', label: 'Mot de passe du fichier', type: 'password' }] : []

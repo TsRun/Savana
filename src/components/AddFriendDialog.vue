@@ -30,7 +30,7 @@ const submit = async () => {
   error.value = '';
   try {
     await request('/friends', { method: 'POST', body: { riotId: riotId.value } });
-    emit('added', riotId.value);
+    emit('added');
   } catch (err) {
     error.value = err.message;
   } finally {
