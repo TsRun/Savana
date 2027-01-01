@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { readRiotLogin, readRiotAccount, requestLeagueLaunch } = require('../../electron/riotLogin.cjs');
+const { readRiotLogin, readRiotAccount, requestLeagueLaunch, isLeagueUpdating } = require('../../electron/riotLogin.cjs');
 const { parseTasklist } = require('../../electron/riotTokens.cjs');
 
 /** Faux client Riot : `routes` associe un chemin à [statut, corps]. */
@@ -75,6 +75,32 @@ test('Riot ne répond pas à temps : un refus, sans mot de passe dans le résult
   t.after(() => server.close());
   fs.writeFileSync(path.join(dir, 'lockfile'), `Riot Client:123:${server.address().port}:secret:http`);
   assert.deepEqual(await requestLeagueLaunch(dir, { timeoutMs: 50 }), { accepted: false, status: null });
+});
+
+test('mise à jour de LoL : oui seulement si Riot le dit', async (t) => {
+  const PATCH = '/patch/v1/installs/league_of_legends.live/status';
+  const updating = (routes, options) => login(t, routes, { read: isLeagueUpdating, ...options });
+  assert.equal(await updating({ [PATCH]: [200, { patch: { state: 'updating' } }] }), true);
+  assert.equal(await updating({ [PATCH]: [200, { patch: { state: 'up_to_date' } }] }), false);
+  assert.equal(await updating({ [PATCH]: [200, {}] }), false);
+  assert.equal(await updating({}), false, 'Riot en arrière-plan : adresse absente');
+  assert.equal(await updating(null), false);
+  assert.equal(await updating({}, { password: 'ancien' }), false);
+});
+
+test('Riot réveillé écoute sur un autre port : le lockfile est relu à chaque demande', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savana-riot-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const listen = async (status) => {
+    const server = http.createServer((req, res) => res.writeHead(status).end('{}'));
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    fs.writeFileSync(path.join(dir, 'lockfile'), `Riot Client:123:${server.address().port}:secret:http`);
+  };
+  await listen(404);
+  assert.deepEqual(await requestLeagueLaunch(dir), { accepted: false, status: 404 });
+  await listen(200);
+  assert.deepEqual(await requestLeagueLaunch(dir), { accepted: true, status: 200 });
 });
 
 test('liste des processus Windows', () => {

@@ -10,18 +10,39 @@ const MINUTE = 60 * SECOND;
  * `riot` décrit ce que fait le client Riot une fois lancé (délais en ms depuis son démarrage).
  * Comme le vrai, il ignore la demande de lancement de la ligne de commande (`autoLaunch` désactivé
  * à distance par Riot) : seul l'appel à son API locale, une fois connecté, ouvre LoL.
+ * Dès que LoL démarre, il ferme son interface et s'endort : services toujours là, API muette (`idleLogin`),
+ * jusqu'à ce qu'on relance son programme.
+ * `dies` : durée de vie de chaque LoL lancé, dans l'ordre (absente : il reste ouvert).
  */
 function fakeWindows(riot = {}) {
-  const { listensAfter = 3000, session = 'valid', loginAfter = 5000, autoLaunch = false, refuses = 0, updateMs = 0, stubborn = 0 } = riot;
-  const pc = { time: 0, processes: [], login: 'unknown', launches: [], requests: [], accepted: 0, focusStolen: 0, injected: 0, messages: [], timers: [], killsNeeded: stubborn };
+  const { listensAfter = 3000, session = 'valid', loginAfter = 5000, autoLaunch = false, refuses = 0, updateMs = 0, stubborn = 0,
+    uiAfter = 2000, readyAfter = 0, vanguardMs = 2000, dies = [], idleLogin = 'unknown', wakes = true } = riot;
+  const pc = { time: 0, processes: [], login: 'unknown', launches: [], requests: [], accepted: 0, focusStolen: 0, injected: 0, messages: [], timers: [], killsNeeded: stubborn,
+    asleep: false, wakeUps: 0, updating: false, leagues: 0, doubled: 0, log: [] };
   let pid = 100;
 
   pc.at = (delay, run) => pc.timers.push({ time: pc.time + delay, run });
   pc.start = (name) => pc.processes.push({ name, pid: pid++ });
   pc.has = (name) => pc.processes.some(p => p.name === name);
+  pc.stop = (...names) => { pc.processes = pc.processes.filter(p => !names.includes(p.name)); };
+  pc.boot = () => {
+    pc.refusals = refuses;
+    pc.readyAt = pc.time + readyAfter;
+    pc.at(uiAfter, () => pc.start('Riot Client.exe'));
+    pc.at(listensAfter, () => { pc.login = 'out'; });
+    if (session === 'valid') pc.at(loginAfter, () => { pc.login = 'in'; });
+  };
+  pc.fallAsleep = () => {
+    pc.stop('Riot Client.exe');
+    pc.asleep = true;
+    pc.login = idleLogin;
+  };
   pc.openLeagueWindow = () => {
-    if (pc.has('LeagueClient.exe')) return;
+    if (pc.has('LeagueClient.exe')) return pc.doubled++;
     pc.start('LeagueClient.exe');
+    pc.fallAsleep();
+    const life = dies[pc.leagues++];
+    if (life !== undefined) pc.at(life, () => pc.stop('LeagueClient.exe', 'LeagueClientUx.exe'));
     pc.at(4000, () => { if (pc.has('LeagueClient.exe')) pc.start('LeagueClientUx.exe'); });
   };
 
@@ -44,24 +65,33 @@ function fakeWindows(riot = {}) {
       pc.processes = [];
       pc.timers = [];
       pc.login = 'unknown';
+      pc.asleep = false;
     },
     async startRiot({ league }) {
       pc.launches.push(pc.time);
-      if (pc.has('RiotClientServices.exe')) pc.focusStolen++;
+      if (pc.asleep) {
+        pc.wakeUps++;
+        if (!wakes) return;
+        pc.asleep = false;
+        pc.boot();
+      } else if (pc.has('RiotClientServices.exe')) pc.focusStolen++;
       else {
         if (league && autoLaunch) pc.at(loginAfter + updateMs, () => pc.openLeagueWindow());
         pc.start('RiotClientServices.exe');
-        pc.at(listensAfter, () => { pc.login = 'out'; });
-        if (session === 'valid') pc.at(loginAfter, () => { pc.login = 'in'; });
+        pc.boot();
       }
     },
     async requestLaunch() {
       pc.requests.push(pc.time);
-      if (!pc.has('RiotClientServices.exe') || pc.login !== 'in' || pc.requests.length <= refuses) return false;
+      if (!pc.has('RiotClientServices.exe')) return { accepted: false, status: null };
+      if (pc.asleep) return { accepted: false, status: 404 };
+      if (pc.login !== 'in' || pc.time < pc.readyAt || pc.refusals-- > 0) return { accepted: false, status: 464 };
       pc.accepted++;
-      pc.at(updateMs + 2000, () => pc.openLeagueWindow());
-      return true;
+      pc.at(updateMs + vanguardMs, () => pc.openLeagueWindow());
+      return { accepted: true, status: 200 };
     },
+    isUpdating: async () => pc.updating,
+    log: (line) => pc.log.push(line),
     checkLogin: async () => pc.login,
     report: (message) => pc.messages.push(message)
   };
@@ -145,9 +175,9 @@ test('arrêt pendant que Riot refuse : plus aucune demande', async () => {
   const pc = fakeWindows({ refuses: Infinity });
   const { requestLaunch } = pc.deps;
   pc.launcher = createRiotLauncher({ ...pc.deps, requestLaunch: async () => {
-    const accepted = await requestLaunch();
+    const answer = await requestLaunch();
     if (pc.requests.length === 3) pc.launcher.cancel();
-    return accepted;
+    return answer;
   } });
   assert.deepEqual(await pc.connect(), { opened: false, reason: 'cancelled' });
   assert.equal(pc.requests.length, 3);
@@ -197,7 +227,7 @@ test('Riot refermé par l\'utilisateur : Savana ne le rouvre pas sans fin', asyn
   const pc = fakeWindows();
   const { startRiot } = pc.deps;
   let launches = 0;
-  pc.launcher = createRiotLauncher({ ...pc.deps, startRiot: async () => { launches++; await startRiot({ league: false }); pc.processes = []; } });
+  pc.launcher = createRiotLauncher({ ...pc.deps, startRiot: async () => { launches++; await startRiot({ league: false }); await pc.deps.killProcesses(); } });
   assert.deepEqual(await pc.connect(), { opened: false, reason: 'riot-closed' });
   assert.ok(launches <= 4, `${launches} lancements`);
 });
@@ -205,10 +235,12 @@ test('Riot refermé par l\'utilisateur : Savana ne le rouvre pas sans fin', asyn
 test('après une connexion manuelle : LoL s\'ouvre sans fermer Riot', async () => {
   const pc = fakeWindows();
   pc.start('RiotClientServices.exe');
+  pc.start('Riot Client.exe');
   pc.login = 'in';
+  pc.readyAt = 0;
   const riot = pc.processes[0].pid;
   assert.deepEqual(await pc.launcher.openLeague(), { opened: true });
-  assert.equal(pc.processes[0].pid, riot);
+  assert.equal(pc.processes.find(p => p.name === 'RiotClientServices.exe').pid, riot);
   assert.equal(pc.requests.length, 1);
   assert.equal(pc.launches.length, 0, 'Riot tourne : la ligne de commande ne ferait que voler le focus');
 });
@@ -244,4 +276,162 @@ test('liste des processus illisible un instant : ni réussite, ni échec', async
     return listProcesses();
   } });
   assert.deepEqual(await pc.connect(), { opened: true });
+});
+
+// Chronologie relevée sur le vrai Riot : 464 tant que le compte n'est pas chargé, une dizaine de secondes
+// d'attente de Vanguard, LoL qui meurt aussitôt, puis Riot qui s'endort en se croyant en jeu.
+const REAL = { listensAfter: 1500, loginAfter: 2000, readyAfter: 5000, vanguardMs: 10.5 * SECOND };
+
+for (const [how, life] of [['aussitôt', 1500], ['entre deux lectures des processus', 300]]) {
+  for (const idleLogin of ['unknown', 'out']) {
+    test(`LoL meurt ${how}, Riot s'endort (API : ${idleLogin}) : réveillé, puis LoL s'ouvre vite`, async () => {
+      const pc = fakeWindows({ ...REAL, dies: [life], idleLogin });
+      let seen = false;
+      const { listProcesses } = pc.deps;
+      pc.launcher = createRiotLauncher({ ...pc.deps, listProcesses: async () => {
+        seen ||= pc.leagues === 1 && pc.has('LeagueClient.exe');
+        return listProcesses();
+      } });
+      assert.deepEqual(await pc.connect(), { opened: true });
+      assert.equal(seen, life > SECOND);
+      assert.equal(pc.wakeUps, 1);
+      assert.equal(pc.launches.length, 2);
+      assert.equal(pc.focusStolen, 0);
+      assert.equal(pc.accepted, 2);
+      assert.equal(pc.doubled, 0);
+      assert.ok(pc.time < 50 * SECOND, `${pc.time} ms`);
+      assert.ok(pc.launches[1] < 25 * SECOND, `réveil à ${pc.launches[1]} ms`);
+      assert.ok(pc.messages.some(m => /refermé/.test(m || '')));
+    });
+  }
+}
+
+test('Riot attend Vanguard, interface visible : ni réveil ni seconde demande', async () => {
+  const pc = fakeWindows({ ...REAL, vanguardMs: 40 * SECOND });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.accepted, 1);
+  assert.equal(pc.launches.length, 1);
+});
+
+test('interface de Riot longue à apparaître : pas prise pour un sommeil', async () => {
+  const pc = fakeWindows({ uiAfter: 40 * SECOND, listensAfter: 40 * SECOND, loginAfter: 42 * SECOND });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.launches.length, 1);
+});
+
+test('LoL qui se referme à chaque fois : relances espacées, puis un arrêt avec sa raison', async () => {
+  const pc = fakeWindows({ ...REAL, dies: Array(50).fill(500) });
+  assert.deepEqual(await pc.connect(), { opened: false, reason: 'league-closed' });
+  assert.equal(pc.accepted, 4, 'un lancement et trois relances');
+  assert.ok(pc.time < 4 * MINUTE, `${pc.time} ms`);
+  assert.equal(pc.messages.at(-1), null);
+});
+
+test('réveil sans effet : Riot est fermé et rouvert une fois', async () => {
+  const pc = fakeWindows({ ...REAL, dies: [300], wakes: false });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.wakeUps, 1);
+  assert.equal(pc.launches.length, 3);
+  assert.ok(pc.time < 80 * SECOND, `${pc.time} ms`);
+});
+
+test('Riot se rendort après avoir été rouvert, sans se réveiller : arrêt avec sa raison', async () => {
+  const pc = fakeWindows({ ...REAL, dies: [300, 300, 300], wakes: false });
+  assert.deepEqual(await pc.connect(), { opened: false, reason: 'riot-background' });
+  assert.equal(pc.wakeUps, 2);
+});
+
+test('Riot endormi avant « Ouvrir LoL » : réveillé, sans être fermé', async () => {
+  const pc = fakeWindows(REAL);
+  pc.start('RiotClientServices.exe');
+  pc.fallAsleep();
+  const { pid } = pc.processes[0];
+  assert.deepEqual(await pc.launcher.openLeague(), { opened: true });
+  assert.equal(pc.processes[0].pid, pid);
+  assert.equal(pc.wakeUps, 1);
+  assert.equal(pc.accepted, 1);
+});
+
+test('mise à jour en cours après la fermeture de LoL : aucune relance avant la fin', async () => {
+  const pc = fakeWindows({ ...REAL, dies: [300] });
+  const { startRiot } = pc.deps;
+  let end;
+  pc.launcher = createRiotLauncher({ ...pc.deps, startRiot: async (options) => {
+    if (pc.asleep) { pc.updating = true; end = pc.time + 2 * MINUTE; pc.at(2 * MINUTE, () => { pc.updating = false; }); }
+    return startRiot(options);
+  } });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.requests.filter(time => time > end - 2 * MINUTE && time < end).length, 0);
+  assert.equal(pc.accepted, 2);
+});
+
+test('fenêtre de Riot fermée pendant une mise à jour : LoL n\'est pas redemandé', async () => {
+  const pc = fakeWindows({ updateMs: 2 * MINUTE });
+  const { requestLaunch } = pc.deps;
+  pc.launcher = createRiotLauncher({ ...pc.deps, requestLaunch: async () => {
+    pc.updating = true;
+    pc.at(2 * MINUTE, () => { pc.updating = false; });
+    pc.at(10 * SECOND, () => pc.stop('Riot Client.exe'));
+    return requestLaunch();
+  } });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.requests.length, 1);
+  assert.equal(pc.launches.length, 1);
+});
+
+test('fenêtre de Riot fermée, une seule lecture du compte manquée : pas pris pour un sommeil', async () => {
+  const pc = fakeWindows({ vanguardMs: 12 * SECOND });
+  const { requestLaunch, checkLogin } = pc.deps;
+  let missed = false;
+  pc.launcher = createRiotLauncher({ ...pc.deps,
+    requestLaunch: async () => { pc.at(SECOND, () => pc.stop('Riot Client.exe')); return requestLaunch(); },
+    checkLogin: async () => {
+      if (missed || !pc.accepted || pc.time < pc.requests[0] + 8 * SECOND) return checkLogin();
+      missed = true;
+      return 'unknown';
+    } });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.ok(missed);
+  assert.equal(pc.launches.length, 1);
+  assert.equal(pc.requests.length, 1);
+});
+
+test('LoL apparu pendant la lecture du compte : rien n\'est redemandé', async () => {
+  const pc = fakeWindows({ autoLaunch: true });
+  const { checkLogin } = pc.deps;
+  pc.launcher = createRiotLauncher({ ...pc.deps, checkLogin: async () => {
+    const login = await checkLogin();
+    if (login === 'in') pc.openLeagueWindow();
+    return login;
+  } });
+  assert.deepEqual(await pc.connect(), { opened: true });
+  assert.equal(pc.requests.length, 0);
+});
+
+test('arrêt pendant que Riot dort : il n\'est pas réveillé', async () => {
+  const pc = fakeWindows({ ...REAL, dies: [300] });
+  const { sleep } = pc.deps;
+  pc.launcher = createRiotLauncher({ ...pc.deps, sleep: async (ms) => { await sleep(ms); if (pc.asleep) pc.launcher.cancel(); } });
+  assert.deepEqual(await pc.connect(), { opened: false, reason: 'cancelled' });
+  assert.equal(pc.wakeUps, 0);
+});
+
+test('journal : les étapes, les codes de Riot et les processus vus, rien d\'autre', async () => {
+  const pc = fakeWindows({ ...REAL, dies: [1500] });
+  pc.start('un-programme-personnel.exe');
+  await pc.connect();
+  const text = pc.log.join('\n');
+  for (const part of ['464', '200', '+ LeagueClient.exe', '- LeagueClient.exe', '- Riot Client.exe', 'réveil', 'LoL ouvert']) {
+    assert.ok(text.includes(part), `« ${part} » absent :\n${text}`);
+  }
+  assert.doesNotMatch(text, /personnel/);
+  assert.ok(pc.log.length < 60, `${pc.log.length} lignes`);
+});
+
+test('journal : une erreur n\'y met pas son texte, qui peut contenir un chemin', async () => {
+  const pc = fakeWindows();
+  pc.launcher = createRiotLauncher({ ...pc.deps, startRiot: async () => { throw new Error('C:\\Users\\quelqu-un'); } });
+  await assert.rejects(pc.connect());
+  assert.match(pc.log.at(-1), /erreur/);
+  assert.doesNotMatch(pc.log.join('\n'), /Users/);
 });

@@ -94,4 +94,20 @@ async function requestLeagueLaunch(configDir, { timeoutMs = LAUNCH_TIMEOUT_MS } 
   }
 }
 
-module.exports = { readRiotLogin, readRiotAccount, requestLeagueLaunch };
+/**
+ * Riot dit-il qu'il met LoL à jour ? Ne lève jamais d'erreur. Sans réponse claire (Riot fermé,
+ * en arrière-plan ou adresse disparue), false : on ne bloque pas une ouverture sur un doute.
+ */
+async function isLeagueUpdating(configDir) {
+  const lock = readLockfile(configDir);
+  if (!lock) return false;
+  try {
+    const { status, body } = await send(lock, '/patch/v1/installs/league_of_legends.live/status');
+    const state = body?.patch?.state;
+    return status === 200 && typeof state === 'string' && state !== 'up_to_date';
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { readRiotLogin, readRiotAccount, requestLeagueLaunch, isLeagueUpdating };

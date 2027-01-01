@@ -23,6 +23,8 @@ const NOT_OPENED = {
   'riot-silent': 'Riot est ouvert, mais n\'indique pas si le compte est connecté. Réessaie.',
   'riot-closed': 'Riot se ferme tout seul. Réessaie.',
   'launch-refused': 'Riot est connecté, mais refuse de lancer LoL. Clique sur « Jouer » dans Riot.',
+  'league-closed': 'LoL se referme dès qu\'il démarre, même après plusieurs essais. Regarde s\'il affiche un message, ou redémarre le PC.',
+  'riot-background': 'Riot reste en arrière-plan. Ferme-le depuis la zone de notification de Windows, puis réessaie.',
   timeout: 'Riot n\'a pas ouvert LoL à temps. Regarde s\'il affiche une mise à jour ou un message.'
 };
 

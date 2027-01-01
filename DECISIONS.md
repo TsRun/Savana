@@ -142,3 +142,10 @@
 - **Question** : après un changement de compte, seul le client Riot s'ouvrait. Riot peut désactiver à distance le lancement automatique : il ignore alors la ligne de commande, et la renvoyer ne fait que ramener sa fenêtre devant.
 - **Choix** : une fois le compte connecté, Savana demande LoL à l'API locale de Riot. La ligne de commande ne sert plus qu'à ouvrir Riot. Une demande acceptée n'est jamais répétée, sauf si LoL ou Riot se ferme, pour ne pas lancer LoL deux fois pendant une mise à jour.
 - **Effets pour l'utilisateur** : si Riot refuse pendant une minute, Savana le dit et propose de cliquer sur « Jouer » dans Riot.
+
+## 2027-01-01 : LoL qui se referme aussitôt est relancé en quelques secondes
+
+- **Question** : lors d'un essai réel, LoL s'est refermé dès son démarrage et Riot est resté en arrière-plan, où il n'écoute plus les demandes. LoL n'est arrivé qu'après 65 secondes.
+- **Choix** : Savana reconnaît cet état en 4 secondes, réveille Riot en relançant son programme, puis redemande LoL. Trois relances au plus, de plus en plus espacées. Si Riot ne se réveille pas en 20 secondes, il est fermé et rouvert une seule fois.
+- **Effets pour l'utilisateur** : la barre d'état dit que LoL s'est refermé et que Savana le relance. S'il se referme à chaque fois, Savana s'arrête et le dit. Un journal local (`launch.log`, sans nom de compte ni identifiant) garde les étapes pour comprendre un échec.
+- **Pas encore prouvé avec le vrai Riot depuis Savana** : que relancer son programme sans argument le réveille, et ce que répond son API quand il dort. Les mesures publiques du projet `Crauzer/ritoclient` vont dans ce sens (services absents, réveil en moins de 3 secondes), d'où la fermeture de secours. La raison pour laquelle LoL se referme au premier démarrage reste inconnue.
