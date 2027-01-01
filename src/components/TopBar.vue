@@ -15,17 +15,17 @@
     <button v-if="update?.status === 'ready'" type="button" class="bar-btn update" @click="emit('install')">Installer la mise à jour</button>
     <span v-else-if="update" class="update sub" role="status">Mise à jour {{ update.percent || 0 }} %</span>
 
-    <label class="bar-btn queue">
+    <label v-if="view !== 'settings'" class="bar-btn queue">
       <select :value="queue" aria-label="File classée" @change="emit('queue', $event.target.value)">
         <option v-for="(label, id) in QUEUES" :key="id" :value="id">{{ label }}</option>
       </select>
       <AppIcon name="chevron" :size="14" />
     </label>
-    <button type="button" class="bar-btn icon" :disabled="refreshing" aria-label="Actualiser" data-tip="Actualiser (Ctrl+R)" @click="emit('refresh')">
+    <button v-if="view !== 'settings'" type="button" class="bar-btn icon" :disabled="refreshing" aria-label="Actualiser" data-tip="Actualiser (Ctrl+R)" @click="emit('refresh')">
       <AppIcon name="sync" :class="{ spin: refreshing }" />
     </button>
     <OptionsMenu @tour="emit('tour')" />
-    <button type="button" class="bar-btn add" @click="emit('add')"><AppIcon name="plus" />Ajouter</button>
+    <button v-if="view !== 'settings'" type="button" class="bar-btn add" @click="emit('add')"><AppIcon name="plus" />Ajouter</button>
 
     <div v-if="windowButtons" class="window">
       <button type="button" aria-label="Réduire" @click="windowButtons.minimizeWindow()"><AppIcon name="minimize" :size="14" /></button>
@@ -51,7 +51,8 @@ const { desktop, queue, search } = useAccounts();
 
 const TABS = [
   { id: 'accounts', label: 'Comptes', searchLabel: 'Chercher un compte' },
-  { id: 'friends', label: 'Amis', searchLabel: 'Chercher un ami' }
+  { id: 'friends', label: 'Amis', searchLabel: 'Chercher un ami' },
+  ...(desktop?.lolSettings ? [{ id: 'settings', label: 'Réglages LoL', searchLabel: 'Chercher un réglage' }] : [])
 ];
 const current = computed(() => TABS.find(t => t.id === view.value));
 // Linux garde les boutons de son gestionnaire de fenêtres

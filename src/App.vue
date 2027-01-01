@@ -1,9 +1,10 @@
 <template>
   <TopBar v-model:view="view" :refreshing="isRefreshing" :update="update"
-    @queue="changeQueue" @refresh="refresh" @add="adding = true" @tour="touring = true" @install="desktop.installUpdate()" />
+    @queue="changeQueue" @refresh="refresh" @add="adding = true" @tour="startTour" @install="desktop.installUpdate()" />
 
   <AccountsView v-if="view === 'accounts'" :lol="lol" :loading="starting" @add="adding = true" @retry="start" />
-  <FriendsView v-else @add="adding = true" />
+  <FriendsView v-else-if="view === 'friends'" @add="adding = true" />
+  <LolSettingsView v-else :lol="lol" />
 
   <AddAccountDialog v-if="adding && view === 'accounts'" @close="adding = false" @added="onAccountAdded" />
   <AddFriendDialog v-if="adding && view === 'friends'" @close="adding = false" @added="onFriendAdded" />
@@ -14,12 +15,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AccountsView from './components/AccountsView.vue';
 import AddAccountDialog from './components/AddAccountDialog.vue';
 import AddFriendDialog from './components/AddFriendDialog.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import FriendsView from './components/FriendsView.vue';
+import LolSettingsView from './components/LolSettingsView.vue';
 import StatusBar from './components/StatusBar.vue';
 import ToastList from './components/ToastList.vue';
 import TopBar from './components/TopBar.vue';
@@ -47,7 +49,7 @@ const { refreshing, activeFriends, refreshAccounts, refreshMissingAccounts, refr
 const { hasKey, checkRiotKey } = useRiotKey();
 const lol = useLolSettings({ accounts, selected });
 
-const view = ref('accounts');     // 'accounts' ou 'friends'
+const view = ref('accounts');     // 'accounts', 'friends' ou 'settings'
 const adding = ref(false);
 const touring = ref(false);
 const starting = ref(true);
@@ -75,7 +77,7 @@ async function start() {
   starting.value = false;
 
   await checkRiotKey();
-  if (!tourSeen) setTimeout(() => { touring.value = true; }, TOUR_DELAY_MS);
+  if (!tourSeen) setTimeout(startTour, TOUR_DELAY_MS);
   clearInterval(autoRefresh);
   autoRefresh = setInterval(() => {
     if (!hasKey.value || isRefreshing.value) return;
@@ -87,6 +89,13 @@ async function start() {
 
 const savePreferences = (preferences) => request('/preferences', { method: 'PUT', body: preferences })
   .catch(err => showToast(`Préférence non enregistrée : ${err.message}`, 'error'));
+
+/** La visite montre surtout l'onglet des comptes. */
+async function startTour() {
+  view.value = 'accounts';
+  await nextTick();
+  touring.value = true;
+}
 
 async function finishTour() {
   touring.value = false;
@@ -113,7 +122,7 @@ async function changeQueue(next) {
 }
 
 const refresh = async () => {
-  if (isRefreshing.value) return;
+  if (view.value === 'settings' || isRefreshing.value) return;
   if (!await checkRiotKey()) return;
   if (view.value === 'friends') refreshFriends();
   else refreshAccounts(true);

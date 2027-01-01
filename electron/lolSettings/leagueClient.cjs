@@ -155,4 +155,4 @@ function createLcuClient({ port, password, protocol }, timeoutMs = REQUEST_TIMEO
   };
 }
 
-module.exports = { candidateInstallDirs, findInstallDir, readLockfile, findReadOnlySettingsFile, createLcuClient };
+module.exports = { LcuError, candidateInstallDirs, findInstallDir, readLockfile, findReadOnlySettingsFile, createLcuClient };

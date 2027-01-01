@@ -159,3 +159,23 @@
 - **Session renouvelée** : Riot peut remplacer ses jetons à chaque usage, et la copie de Savana restait l'ancienne. Une fois LoL ouvert, Savana suit le fichier de Riot pendant une minute et met sa copie à jour, seulement si LoL confirme que c'est le bon compte. Au moindre doute, l'ancienne copie reste.
 - **Limites** : un renouvellement plus tard dans la partie ou à la fermeture de Riot n'est pas repris. Le moment où Riot écrit son fichier n'a pas été vérifié sur un vrai compte.
 - **« Refaire toutes les sessions »** garde son périmètre : tous les comptes, en essayant d'abord la session enregistrée, même vieille ou refusée.
+
+## 2027-01-01 : réglages LoL modifiables dans Savana, et automatiques si on le veut
+
+- **Question** : « Mes réglages » ne pouvaient qu'être copiés depuis un compte, puis appliqués d'un clic compte par compte. Revoit la décision du 2026-12-29.
+- **Options envisagées** : garder le clic seul ; tout appliquer automatiquement ; une page modifiable avec le choix entre les deux.
+- **Choix** : un troisième onglet, « Réglages LoL », montre et modifie « Mes réglages ». Le clic reste le défaut. L'automatique est une option, désactivée au départ : elle concerne tous les comptes sauf ceux qu'on exclut, à chaque connexion et peu après chaque changement, toujours hors partie.
+- **Pourquoi** : Mathis a validé la page sur maquette. L'automatique imposé avait été écarté le 29/12, mais avec beaucoup de comptes le clic répété est pénible : chacun choisit.
+- **« Remettre » exclut le compte** : avec l'automatique actif, la connexion suivante effacerait aussitôt ce qu'on vient de remettre. Savana exclut donc ce compte, le dit, et l'interrupteur du panneau ou de la page le réinclut.
+- **Une seule ancienne version par série** : les changements sont enregistrés aussitôt, mais une version n'est créée qu'à l'application. Sinon vingt clics videraient les 20 versions gardées.
+- **Échec automatique** : un message, puis un nouvel essai à la prochaine connexion ou au prochain changement, jamais en boucle.
+- **Rien de deviné** : libellés, choix et bornes viennent des fichiers publics du client LoL (sources dans `electron/lolSettings/catalog.cjs`). Un réglage sans source, inconnu ou propre à un champion se voit dans « Autres » sans pouvoir être modifié.
+- **Touches** : LoL enregistre la touche physique avec son nom américain. Sur un clavier AZERTY, « A » s'écrit donc `[q]` et s'affiche « A ».
+- **Doublons** : le client LoL retire en silence l'ancienne touche. Savana signale les deux lignes et n'applique rien tant que le doublon reste.
+- **Pas encore vérifié avec un vrai LoL** : l'effet en jeu de chaque réglage modifié.
+
+## 2027-01-01 : deux fois moins de texte à l'écran
+
+- **Question** : l'application expliquait trop, l'essentiel se perdait dans les phrases d'aide.
+- **Choix** : une aide n'apparaît que si elle sert maintenant. Actualiser et Options deviennent des icônes, les confirmations tiennent en une phrase, la visite passe de 6 à 4 étapes. Règles dans `docs/DESIGN.md`, section Texte.
+- **Ce qui reste écrit** : étiquettes des champs, raison d'un bouton inactif, marche à suivre après une erreur, effet définitif d'une suppression, fermeture de Riot et LoL.

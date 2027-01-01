@@ -8,9 +8,10 @@ Une liste, pas des cartes. Savana sert à trouver un compte et à s'y connecter 
 
 ## Structure
 
-- **Barre du haut** (`TopBar`, 56 px) : la seule barre. Logo, onglets, recherche, SoloQ/Flex, Actualiser et Options (icônes seules), Ajouter, boutons de fenêtre. Elle sert de barre de titre déplaçable. Recherche, file, Actualiser et Ajouter agissent sur l'onglet ouvert.
+- **Barre du haut** (`TopBar`, 56 px) : la seule barre. Logo, onglets, recherche, SoloQ/Flex, Actualiser et Options (icônes seules), Ajouter, boutons de fenêtre. Elle sert de barre de titre déplaçable. Recherche, file, Actualiser et Ajouter agissent sur l'onglet ouvert ; l'onglet « Réglages LoL » ne garde que la recherche.
 - **Liste** (`AccountRow`, `FriendsView`) : emblème de rang de 44 px, puis des colonnes à deux lignes (valeur, précision en dessous).
 - **Panneau** (`AccountPanel`, 336 px) : tout ce qui concerne le compte sélectionné. La modification se fait sur place, sans fenêtre. Les actions sur la session et la suppression restent visibles en bas.
+- **Réglages LoL** (`LolSettingsView`, 1240 px au plus) : actions et état en haut, puis l'automatique, puis les catégories à gauche et une ligne par réglage à droite (`LolSettingsRow`). Chaque changement s'enregistre seul. La ligne dit sa valeur d'avant et propose « Annuler » tant qu'il n'est pas appliqué. Ce qu'on ne peut pas modifier est dans des groupes repliés.
 - **Fenêtres** (`AppDialog`) : `<dialog>` natif, 440 px, seulement pour ajouter ou confirmer.
 
 L'interface tient sans débordement de 1100 x 700 (taille minimale) à 1920 x 1080. Les noms longs sont coupés par des points de suspension.
@@ -49,6 +50,8 @@ L'interface tient sans débordement de 1100 x 700 (taille minimale) à 1920 x 10
 
 - **Boutons** : `.btn` avec `.btn-main` (clair, action principale de la zone, une seule), `.btn-go` (vert, se connecter), `.btn-plain` (neutre), `.btn-danger` (suppression). `.btn-text` pour les actions secondaires, `.btn-icon` pour une icône seule, toujours avec un `aria-label` et une infobulle (`title`, ou `data-tip` dans la barre du haut, visible aussi au clavier).
 - **Champs** : `.field` et `.field-box`, étiquette visible au-dessus. Un mot de passe n'est chargé et affiché qu'après un clic.
+- **Interrupteurs** : `AppSwitch` pour un choix qui prend effet tout de suite, toujours relié à un libellé visible.
+- **Touches** : un bouton montre la touche telle qu'elle est imprimée sur le clavier. Un clic attend la suivante, Échap annule, la croix la retire. Un doublon est écrit sur les deux lignes, avec de quoi le résoudre.
 - **Icônes** : `AppIcon`, au trait, dans la couleur du texte voisin.
 - **Menu Options** : flèches, Échap et retour du focus sur le bouton.
 - **Confirmations** : `useConfirm`, jamais `confirm()` ni `alert()`. Le titre nomme l'objet, le bouton reprend l'action. Une suppression place le focus sur « Annuler ».

@@ -1,6 +1,6 @@
 <template>
   <p v-if="!changes" class="sub">Changements non connus</p>
-  <p v-else-if="!changes.keys.length" class="sub">{{ plural(changes.count, 'réglage') }} différent{{ changes.count > 1 ? 's' : '' }}</p>
+  <p v-else-if="!changes.keys.length" class="sub">{{ plural(changes.count, 'réglage') }}</p>
   <template v-else>
     <button v-if="changes.count > 1" type="button" class="sub" :aria-expanded="open" @click="open = !open">
       {{ keys[0] }}, et {{ plural(changes.count - 1, 'autre') }}
@@ -16,11 +16,13 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { plural } from '../utils/dates';
+import { bindingLabel } from '../utils/lolKeys';
 
-// changes : { count, keys: ['Sort 1 : A → Q'] } entre ces réglages et ceux qui les ont remplacés, null si inconnus
-const props = defineProps({ changes: { type: Object, default: null } });
+// changes : { count, keys: [{ label, from, to }] } entre ces réglages et ceux qui les ont remplacés, null si inconnus
+const props = defineProps({ changes: { type: Object, default: null }, keyboard: { type: Map, required: true } });
 const open = ref(false);
-const keys = computed(() => props.changes.keys.map(key => key.replace(' → ', ' au lieu de ')));
+const keys = computed(() => props.changes.keys.map(({ label, from, to }) =>
+  `${label} : ${bindingLabel(from, props.keyboard)} au lieu de ${bindingLabel(to, props.keyboard)}`));
 </script>
 
 <style scoped>

@@ -2,6 +2,8 @@
 // reste propre à la machine, et comment comparer deux valeurs.
 // Logique adaptée de lol-config-sync (MIT), voir THIRD_PARTY_NOTICES.md.
 
+const { lookup } = require('./catalog.cjs');
+
 // Un jeu de réglages est { game, input }, chacun de la forme { section: { clé: valeur } }.
 
 const EXCLUDED_GAME_SECTIONS = new Set(['Mobile', 'Highlights']);
@@ -35,6 +37,8 @@ const MODE_SHORTCUTS = new Set([
 const GAMEPLAY_SECTION = /^(GameEvents|HUDEvents|Quickbinds|WASD)(\.|$)/;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+/** Champion d'une section qui lui est propre (« Quickbinds.Ahri »), sinon null. */
+const championOf = (section) => (CHAMPION_SECTION.test(section) ? section.split('.')[1] : null);
 const isScalar = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 
 function isPortable(kind, section, key) {
@@ -65,10 +69,15 @@ function isUsable(settings) {
     && isObject(settings.input.GameEvents) && Object.keys(settings.input.GameEvents).length > 0;
 }
 
+/** Les touches d'un raccourci, une par emplacement : "[q],[F3]" -> ["[q]", "[F3]"]. Vide = emplacement libre. */
+const slotsOf = (value) => String(value ?? '').split(/,(?=\[|$)/);
+
 function normalizeBinding(section, value) {
-  const text = String(value ?? '').replace(/\s+/g, '').toLowerCase();
+  const slots = slotsOf(String(value ?? '').replace(/\s+/g, '').toLowerCase());
+  const bound = slots.filter(c => c !== '' && c !== UNBOUND);
+  if (bound.length) return bound.join(',');
   // Section globale : vide = « non lié ». Section de champion : vide = « comme la touche globale ».
-  return text === '' && !CHAMPION_SECTION.test(section) ? UNBOUND : text;
+  return championOf(section) && !slots.includes(UNBOUND) ? '' : UNBOUND;
 }
 
 function sameValue(kind, section, a, b) {
@@ -79,7 +88,7 @@ function sameValue(kind, section, a, b) {
 
 const chords = (section, value) => {
   const text = normalizeBinding(section, value);
-  return text === '' || text === UNBOUND ? [] : text.split(/,(?=\[)/);
+  return text === '' || text === UNBOUND ? [] : slotsOf(text);
 };
 
 const isModeShortcut = (key) => key.startsWith('evtTFT') || key.includes('Replay') || MODE_SHORTCUTS.has(key);
@@ -130,57 +139,33 @@ const isEmptyPatch = (patch) => !Object.keys(patch.game).length && !Object.keys(
 const patchKeys = (patch) => [patch.game, patch.input]
   .flatMap(part => Object.entries(part).flatMap(([section, values]) => Object.keys(values).map(key => `${section}.${key}`)));
 
-// ---------- Description lisible ----------
-
-const KEY_LABELS = {
-  evtShowScoreBoard: 'Tableau des scores',
-  evtOpenShop: 'Boutique',
-  evtPlayerAttackMove: 'Attaque en déplacement',
-  evtPlayerAttackMoveClick: 'Attaque en déplacement (clic)',
-  evtPlayerStopPosition: 'Arrêt',
-  evtPlayerHoldPosition: 'Tenir la position',
-  evtCameraSnap: 'Centrer la caméra',
-  evtCameraLockToggle: 'Verrouiller la caméra',
-  evtChampionOnly: 'Cibler seulement les champions',
-  evtUseVisionItem: 'Balise'
-};
-const KEY_PATTERNS = [
-  [/^evtCastSpell(\d)$/, 'Sort $1'],
-  [/^evtCastSpell(\d)smart$/, 'Sort $1, lancer rapide'],
-  [/^evtSmartCastSpell(\d)$/, 'Sort $1, lancer rapide'],
-  [/^evtNormalCastSpell(\d)$/, 'Sort $1, lancer normal'],
-  [/^evtSelfCastSpell(\d)$/, 'Sort $1 sur soi'],
-  [/^evtLevelSpell(\d)$/, 'Améliorer le sort $1'],
-  [/^evtCastAvatarSpell(\d)$/, "Sort d'invocateur $1"],
-  [/^evtUseItem(\d)$/, 'Objet $1']
-];
-const KEY_NAMES = { shift: 'Maj', ctrl: 'Ctrl', alt: 'Alt', space: 'Espace', return: 'Entrée', tab: 'Tab', esc: 'Échap' };
-
-function shortcutLabel(section, key) {
-  const pattern = KEY_PATTERNS.find(([regex]) => regex.test(key));
-  const label = KEY_LABELS[key]
-    || (pattern && key.replace(...pattern))
-    // Raccourci sans traduction : le nom de Riot, rendu lisible
-    || key.replace(/^evn?t/, '').replace(/([a-z])([A-Z0-9])/g, '$1 $2');
-  const champion = CHAMPION_SECTION.test(section) && section.split('.')[1];
-  return champion ? `${label} (${champion})` : label;
-}
-
-function chordLabel(section, value) {
+/**
+ * Un raccourci pour l'interface, qui nomme les touches selon le clavier (src/utils/lolKeys.js) :
+ * la liste des touches, ou un texte quand il n'y en a pas.
+ */
+function bindingValue(section, value) {
   if (value === undefined) return 'par défaut';
-  const list = chords(section, value).filter(c => c !== UNBOUND);
-  if (!list.length) return CHAMPION_SECTION.test(section) && normalizeBinding(section, value) === '' ? 'touche générale' : 'aucune';
-  return list
-    .map(c => [...c.matchAll(/\[(.+?)\](?=\[|$)/g)]
-      .map(([, name]) => KEY_NAMES[name] || name.replace(/^button/, 'bouton ').replace(/^./, c => c.toUpperCase())).join('+'))
-    .join(' ou ');
+  if (typeof value !== 'string') return value ? 'oui' : 'non';
+  const list = slotsOf(value).filter(c => c !== '' && c.toLowerCase() !== UNBOUND);
+  if (list.length) return list;
+  return normalizeBinding(section, value) === '' ? 'touche générale' : 'aucune';
 }
 
-/** Ce qu'un patch change par rapport à `before` : nombre de réglages, et touches en clair (« Sort 1 : A → Q »). */
+/** Ce qu'un patch change par rapport à `before` : nombre de réglages, et détail des touches. */
 function describeChanges(before, patch) {
-  const keys = Object.entries(patch.input).flatMap(([section, values]) => Object.entries(values).map(([key, value]) =>
-    `${shortcutLabel(section, key)} : ${chordLabel(section, before.input[section]?.[key])} → ${chordLabel(section, value)}`));
+  const keys = Object.entries(patch.input).flatMap(([section, values]) => Object.entries(values).map(([key, value]) => {
+    const champion = championOf(section);
+    const { fullLabel } = lookup('input', section.split('.')[0], key);
+    return {
+      label: champion ? `${fullLabel} (${champion})` : fullLabel,
+      from: bindingValue(section, before.input[section]?.[key]),
+      to: bindingValue(section, value)
+    };
+  }));
   return { count: patchKeys(patch).length, keys };
 }
 
-module.exports = { filterPortable, isUsable, buildPatch, isEmptyPatch, patchKeys, describeChanges };
+module.exports = {
+  UNBOUND, championOf, slotsOf, sameValue, isPortable, isModeShortcut,
+  filterPortable, isUsable, buildPatch, isEmptyPatch, patchKeys, describeChanges
+};

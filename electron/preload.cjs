@@ -109,7 +109,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('reset-riot-client');
   },
 
-  // Réglages LoL enregistrés, appliqués et remis à la demande (electron/lolSettings)
+  // Réglages LoL enregistrés, modifiés, appliqués et remis (electron/lolSettings)
   lolSettings: {
     getState: () => ipcRenderer.invoke('lol-settings:get-state'),
     setAccounts: (accounts) => ipcRenderer.invoke('lol-settings:set-accounts', accounts),
@@ -117,6 +117,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     save: () => ipcRenderer.invoke('lol-settings:save'),
     useVersion: (savedAt) => ipcRenderer.invoke('lol-settings:use-version', savedAt),
     apply: () => ipcRenderer.invoke('lol-settings:apply'),
+    page: () => ipcRenderer.invoke('lol-settings:page'),
+    edit: (id, change) => ipcRenderer.invoke('lol-settings:edit', id, change),
+    undo: (id) => ipcRenderer.invoke('lol-settings:undo', id),
+    setAutomatic: (on) => ipcRenderer.invoke('lol-settings:set-automatic', on),
+    setExcluded: (key, excluded) => ipcRenderer.invoke('lol-settings:set-excluded', key, excluded),
     putBack: (key, id) => ipcRenderer.invoke('lol-settings:put-back', key, id),
     onState: (callback) => ipcRenderer.on('lol-settings:state', (_event, state) => callback(state))
   },

@@ -25,7 +25,7 @@ const STEPS = [
   { target: '.topbar .add', title: 'Ajouter un compte', text: 'Connecte-toi dans Riot en cochant « Rester connecté », puis ajoute le compte ici.' },
   { target: '.row .action', title: 'Se connecter en un clic', text: 'Savana ferme Riot et LoL, puis les rouvre sur ce compte.' },
   { target: '.options', title: 'Ne te déconnecte jamais dans Riot', text: 'Ta session ne marcherait plus : passe par Options, puis « Se déconnecter de Riot ».' },
-  { target: '.settings', title: 'Tes réglages LoL partout', text: 'Applique les mêmes touches et options à tous tes comptes.' }
+  { target: '.topbar nav .tab:nth-child(3)', title: 'Tes réglages LoL partout', text: 'Applique les mêmes touches et options à tous tes comptes.' }
 ];
 const steps = STEPS.filter(s => !s.target || document.querySelector(s.target));
 

@@ -42,7 +42,7 @@ Three processes work together:
 
 2. **Express backend** (`server/server.js`): Runs on port 3000 (dev) or a dynamic port (prod). Uses sql.js for SQLite with file persistence. In production, sends its port to Electron via `process.send({ type: 'PORT', port })` and serves the Vue frontend as static files. Routes: `auth`, `smurfs`, `friends`, `preferences`, `settings`, `data`. Requests whose `Host` is not `localhost` or `127.0.0.1` get a 403 before anything else (DNS rebinding: every local request is logged in automatically).
 
-3. **Vue 3 frontend** (`src/`): Served by Vite in dev (port 5173, proxies `/api` to backend) or by Express in production. Uses `src/composables/useApi.js` to resolve the API base URL: if loaded over HTTP it uses relative `/api`, otherwise fetches the port from Electron IPC. `App.vue` only wires things together: state and actions live in `src/composables/` (`useAccounts`, `useFriends`, `useSessions`, `useRefresh`...), screens in `src/components/` (`TopBar`, `AccountsView` with `AccountRow` and `AccountPanel`, `FriendsView`), LoL formatting in `src/utils/`.
+3. **Vue 3 frontend** (`src/`): Served by Vite in dev (port 5173, proxies `/api` to backend) or by Express in production. Uses `src/composables/useApi.js` to resolve the API base URL: if loaded over HTTP it uses relative `/api`, otherwise fetches the port from Electron IPC. `App.vue` only wires things together: state and actions live in `src/composables/` (`useAccounts`, `useFriends`, `useSessions`, `useRefresh`...), screens in `src/components/` (`TopBar`, `AccountsView` with `AccountRow` and `AccountPanel`, `FriendsView`, `LolSettingsView`), LoL formatting in `src/utils/`.
 
 ### Data flow
 
@@ -54,14 +54,17 @@ Three processes work together:
 - Riot Client sessions are YAML files saved to `{userData}/sessions/{session_key}/RiotGamesPrivateSettings.yaml.enc`, encrypted with Electron `safeStorage` (DPAPI). `session_key` is a random per-account key in the DB (never the pseudo, never the id: dev and prod share the sessions folder but not the DB). Legacy pseudo-named folders are migrated by `migrate-sessions` (packaged app only)
 - `GET /api/smurfs` never returns passwords (`HasPassword` flag only); credentials are fetched per account via `GET /api/smurfs/:id/credentials`
 
-### LoL settings on demand
+### LoL settings
 
-`electron/lolSettings/` saves the in-game settings of the account connected to LoL as "Mes réglages", applies them to another account on click, and puts older settings back on click. It uses the LoL client's local API (LCU, lockfile in the League install folder, not the Riot Client one).
+`electron/lolSettings/` saves the in-game settings of the account connected to LoL as "Mes réglages", lets the user edit them on their own page, applies them to another account on click (or automatically, off by default), and puts older settings back on click. It uses the LoL client's local API (LCU, lockfile in the League install folder, not the Riot Client one).
 
-- `engine.cjs`: polls the client with GET requests only and runs the actions, no Electron dependency. `settings.cjs`: which settings are copied, and the readable list of changed keys. `leagueClient.cjs`: install detection and HTTP. `store.cjs`: files. `index.cjs`: IPC wiring (`lol-settings:*`), the only part tied to Electron.
-- Data lives in `{userData}/lol-settings/`: `mine/{id}.json` ("Mes réglages" and its 20 previous versions), `backups/{client puuid}/original.json` (written once, never rewritten nor deleted) plus the 20 latest dated backups, and `state.json` (account key to client PUUID). `profiles/` and `modelKeys` come from the trial version with a model account: read to adopt that model, never erased.
+- `engine.cjs`: polls the client with GET requests only and runs the actions, no Electron dependency. `settings.cjs`: which settings are copied, and the readable list of changed keys. `catalog.cjs`: category, French label, control and bounds of each setting, with their sources. `page.cjs`: page content, edits, duplicate keys. `leagueClient.cjs`: install detection and HTTP. `store.cjs`: files. `index.cjs`: IPC wiring (`lol-settings:*`), the only part tied to Electron.
+- Data lives in `{userData}/lol-settings/`: `mine/{id}.json` ("Mes réglages" and its 20 previous versions), `backups/{client puuid}/original.json` (written once, never rewritten nor deleted) plus the 20 latest dated backups, and `state.json` (account key to client PUUID, automatic mode, exclusions). `profiles/` and `modelKeys` come from the trial version with a model account: read to adopt that model, never erased.
 - That folder is shared by the dev and installed apps and by every local Savana user, whose account keys differ. A `mine/{id}.json` belongs to the database sharing at least one account key with it; others are ignored, never erased. Every save re-reads the file first, since two apps can run at once.
-- Invariants: LoL is written to only by `apply()` and `putBack()`, called by a click, never by the polling loop. Each write needs a Savana account, a saved backup, `ready === true` and phase `None`/`Lobby`. A backup only goes back to the account it came from. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
+- Never guess what a numeric value means nor its bounds: a setting without a source in `catalog.cjs`, an unknown key and the champion sections are shown read-only under "Autres". `tests/lolSettings/fixtures/setting-names.txt` lists every known name.
+- Edits are kept apart from the saved settings in `mine/{id}.json` until applied, so a series of edits makes one previous version. The automatic mode (off by default), the excluded accounts and what LoL refused are in `state.json`.
+- Keys are written as LoL does: physical key, US name (`src/utils/lolKeys.js`). Only the display follows the keyboard layout.
+- Invariants: LoL is written to only by `apply()` and `putBack()` on click, or by the automatic mode when the user turned it on, for accounts not excluded, once per login or series of edits, never again after a failure until the next one. `putBack()` with the automatic mode on excludes the account. Each write needs a Savana account, a saved backup, `ready === true` and phase `None`/`Lobby`. A backup only goes back to the account it came from. Never log the lockfile password. Never make `PersistedSettings.json` read-only.
 - The account list comes from the Vue app (`src/composables/useLolSettings.js`), so accounts are only known once the user is logged in.
 
 ### Account switch
@@ -87,7 +90,7 @@ Three processes work together:
 
 ### IPC bridge
 
-`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), `openLeague`, resetRiotClient, getApiConfig, `lolSettings` (save, apply, history, put back), `notes`, and a `launch-status` event listener for the status bar.
+`electron/preload.cjs` exposes `window.electronAPI` with: window controls, clipboard, session management (save/load/delete/getSavedSessions), `openLeague`, resetRiotClient, getApiConfig, `lolSettings` (save, apply, history, put back, page, edit, undo, automatic mode), `notes`, and a `launch-status` event listener for the status bar.
 
 ## Database
 

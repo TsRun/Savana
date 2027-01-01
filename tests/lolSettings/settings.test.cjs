@@ -48,10 +48,10 @@ test('changements en clair', () => {
   assert.deepEqual(describeChanges(before, buildPatch(wanted, before)), {
     count: 5,
     keys: [
-      'Sort 1 : Q → Maj+A ou Bouton 4',
-      'Objet 1 : 1 → aucune',
-      'Toggle Minion Health Bars : aucune → Espace',
-      "Sort d'invocateur 1 : par défaut → D"
+      { label: 'Sort 1', from: ['[q]'], to: ['[Shift][a]', '[Button 4]'] },
+      { label: 'Objet 1', from: ['[1]'], to: 'aucune' },
+      { label: 'PV des sbires ON/OFF', from: 'aucune', to: ['[Space]'] },
+      { label: "Sort d'invocateur 1", from: 'par défaut', to: ['[d]'] }
     ]
   });
 });

@@ -52,7 +52,7 @@
       </div>
     </form>
 
-    <LolSettingsSection v-if="lol.available" :lol="lol" :name="id.name" />
+    <LolSettingsSection v-if="lol.available" :lol="lol" />
 
     <footer>
       <div v-if="desktop && refused">
