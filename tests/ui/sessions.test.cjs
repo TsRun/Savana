@@ -299,10 +299,12 @@ test('Riot déconnecte le compte en route : reconnexion proposée, sans parler d
   assert.match(ui.toasts().at(-1), /^success: LoL est ouvert/);
 });
 
-test('LoL ouvert avec une session refusée avant : la marque disparaît', async () => {
+test('LoL ouvert avec une session refusée avant : la marque disparaît, la session est renouvelée', async () => {
   let refused = true;
+  const renewed = [];
   const ui = await setup({ desktop: {
     loadSession: () => { refused = false; return { success: true, opened: true }; },
+    renewSession: (key) => { renewed.push(key); return { renewed: true }; },
     getSavedSessions: () => [{ name: 'k1', savedAt: daysOld(12), refused }]
   } });
   const done = ui.sessions.connect(ui.accounts.accounts.value[0]);
@@ -310,4 +312,20 @@ test('LoL ouvert avec une session refusée avant : la marque disparaît', async 
   await done;
   await tick();
   assert.equal(ui.accounts.accounts.value[0].sessionRefused, false);
+  assert.deepEqual(renewed, ['k1']);
+});
+
+test('LoL pas ouvert : aucun renouvellement, et un renouvellement en échec ne dérange personne', async () => {
+  const closed = await setup({ session: { success: true, opened: false, reason: 'timeout' } });
+  let done = closed.sessions.connect(closed.account);
+  await closed.reply('confirm');
+  await done;
+  assert.ok(!closed.calls.includes('renewSession'));
+
+  const failing = await setup({ desktop: { renewSession: () => { throw new Error('disque'); } } });
+  done = failing.sessions.connect(failing.account);
+  await failing.reply('confirm');
+  await done;
+  await tick();
+  assert.deepEqual(failing.toasts(), ['success: LoL est ouvert sur Zephyr']);
 });

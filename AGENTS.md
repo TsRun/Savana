@@ -78,6 +78,7 @@ Three processes work together:
 - Every account switch opens LoL. Only "Refaire toutes les sessions" (`load-session-riot-only`) stops at Riot.
 - A session is only saved for the account Riot says is logged in (`storeSession`). `readRiotAccount` gives the local PUUID and Riot ID, `POST /api/smurfs/identify` finds the Savana account. The local PUUID rarely equals the stored one (the Riot API encrypts PUUIDs per key), so a mismatch alone never means another account. Never read the Riot ID from Riot's logs.
 - `electron/sessionStore.cjs` owns the saved sessions (atomic writes). `load-session` marks a file as refused (`refused.json` next to it, tied to its mtime) only on `session-refused` while online. Saving a session or opening LoL clears the mark. Any other failure, `signed-out` included (Riot had accepted the account first), never marks.
+- `electron/sessionRenewal.cjs` follows Riot's session file for a minute once LoL is open and copies it over the saved one. Each write needs the LoL client to confirm that account twice, an unchanged launcher `operation()`, a stable file with an `ssid` cookie and the same `sub`. Any doubt keeps the saved copy. Riot's servers are never asked whether a session still works.
 - The last request wins: `closeRiot()`, a new switch or `cancel()` ends the one in progress.
 
 ### Account notes

@@ -6,6 +6,7 @@ const { promisify } = require('util');
 const { killProcesses, listProcesses, getAllPossibleRiotPaths, startRiot } = require('./riotTokens.cjs');
 const { createRiotSession } = require('./riotSession.cjs');
 const { createSessionStore } = require('./sessionStore.cjs');
+const { createSessionRenewal } = require('./sessionRenewal.cjs');
 const { createRiotLauncher } = require('./riotLaunch.cjs');
 const { readRiotLogin, readRiotAccount, requestLeagueLaunch, isLeagueUpdating } = require('./riotLogin.cjs');
 const { createLaunchLog } = require('./launchLog.cjs');
@@ -309,6 +310,14 @@ ipcMain.handle('wait-riot-login', async (event, { timeout = 60000 } = {}) => {
 
 const sessionStore = createSessionStore({ root: path.join(app.getPath('userData'), 'sessions'), vault: safeStorage });
 
+const renewSession = createSessionRenewal({
+  store: sessionStore,
+  readRiotSession: () => riotSession.read(),
+  connectedKey: () => lolSettings.connectedKey(),
+  currentOperation: () => launcher.operation(),
+  log: writeLaunchLog
+});
+
 ipcMain.handle('save-session', async (event, { filename }) => {
   try {
     if (!filename) throw new Error('Filename requis');
@@ -363,6 +372,9 @@ ipcMain.handle('load-session', async (event, { filename }) => {
     return { success: false, error: error.message };
   }
 });
+
+// Une fois LoL ouvert : garde les jetons que Riot vient de remplacer (sessionRenewal.cjs)
+ipcMain.handle('renew-session', async (event, { filename }) => ({ renewed: await renewSession(filename) }));
 
 // Ouvre LoL sur le compte déjà connecté à Riot (après une connexion à la main)
 ipcMain.handle('open-league', async () => {

@@ -84,6 +84,14 @@ class LolSettings extends EventEmitter {
     };
   }
 
+  /** Clé du compte connecté à LoL, relue maintenant. null si LoL est fermé, occupé ou sur un compte inconnu. */
+  async connectedKey() {
+    await this.ticking;
+    if (this.busy) return null;
+    await this.tick();
+    return this.session?.key || null;
+  }
+
   /** Anciens réglages d'un compte, du plus récent au plus ancien, l'état d'origine en dernier. */
   history(key) {
     const account = this.accounts.find(a => a.key === key);

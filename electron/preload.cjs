@@ -40,6 +40,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Ouvrir LoL sur le compte déjà connecté à Riot, même réponse
   openLeague: () => ipcRenderer.invoke('open-league'),
 
+  // Garder les jetons que Riot remplace une fois LoL ouvert : rend { renewed } après une minute au plus
+  renewSession: (filename) => ipcRenderer.invoke('renew-session', { filename }),
+
   // Mettre à jour le statut de l'overlay depuis le renderer
   updateLaunchStatus: (data) => ipcRenderer.invoke('update-launch-status', data),
 

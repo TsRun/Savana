@@ -104,6 +104,18 @@ test('aucune écriture sans clic : démarrage, connexion, changement de compte, 
   assert.deepEqual(backups(), []);
 });
 
+test('compte connecté : relu à chaque demande, null s\'il est inconnu ou si personne n\'est connecté', async () => {
+  const engine = newEngine();
+  lol.loggedIn = MAIN;
+  assert.equal(await engine.connectedKey(), 'k-main');
+  lol.loggedIn = ALT;
+  assert.equal(await engine.connectedKey(), 'k-alt');
+  engine.setAccounts([ACCOUNTS[0]]);
+  assert.equal(await engine.connectedKey(), null);
+  lol.loggedIn = null;
+  assert.equal(await engine.connectedKey(), null);
+});
+
 test('arrêté, le suivi ne demande plus rien à LoL', async () => {
   const engine = newEngine({ pollMs: 5 });
   engine.start();

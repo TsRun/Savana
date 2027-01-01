@@ -165,6 +165,12 @@ const waitForLeague = async (open) => {
 };
 
 const announceOpened = (name) => showToast(`LoL est ouvert sur ${name}`, 'success');
+
+/** Une fois LoL ouvert, garde la session que Riot renouvelle. En arrière-plan : un échec laisse la copie d'avant. */
+const renewSession = (account) => desktop.renewSession(account.SessionKey)
+  .then(({ renewed }) => (renewed ? fetchAccounts() : null))
+  .catch(err => console.error('Session non renouvelée :', err));
+
 const announceNotOpened = (name, reason) => showToast(`LoL n'est pas ouvert sur ${name} : ${reason}`, 'error');
 
 /** Change de compte avec la session enregistrée. Si Riot la refuse, propose de la refaire. */
@@ -173,7 +179,10 @@ const openSession = async (account) => {
   try {
     const result = await waitForLeague(() => desktop.loadSession(account.SessionKey));
     await fetchAccounts(); // session refusée, ou qui ne l'est plus
-    if (result === 'opened') announceOpened(name);
+    if (result === 'opened') {
+      announceOpened(name);
+      renewSession(account);
+    }
     if (result === 'session-refused') await signInAndOpen(account, `Riot refuse la session de ${name} : elle a expiré ou a été fermée.`);
     if (result === 'signed-out') await signInAndOpen(account, `Riot s'est déconnecté de ${name} avant d'ouvrir LoL.`);
   } catch (err) {
@@ -202,7 +211,10 @@ const storeAndOpen = async (account) => {
   await fetchAccounts();
   try {
     const result = await waitForLeague(() => desktop.openLeague());
-    if (result === 'opened') announceOpened(name);
+    if (result === 'opened') {
+      announceOpened(name);
+      renewSession(account);
+    }
     // Pas de nouvelle fenêtre : l'utilisateur vient de se connecter, il tournerait en rond
     if (TO_SIGN_IN.includes(result)) announceNotOpened(name, 'Riot n\'est connecté à aucun compte');
   } catch (err) {

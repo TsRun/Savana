@@ -293,7 +293,9 @@ function createRiotLauncher({
     }),
     /** Ouvre LoL sur le compte déjà connecté à Riot, sans rien fermer. */
     openLeague: () => run(open),
-    cancel: stopOpening
+    cancel: stopOpening,
+    /** Change à chaque demande, et dès que l'opération en cours finit. Stable tant que rien ne touche à Riot. */
+    operation: () => current
   };
 }
 

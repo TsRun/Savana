@@ -199,6 +199,17 @@ test('compte connecté puis déconnecté par Riot : ce n\'est pas un refus de la
   assert.deepEqual(await pc.launcher.switchAccount(() => {}), { opened: false, reason: 'signed-out' });
 });
 
+test('chaque demande change le numéro d\'opération, qui ne bouge plus une fois LoL ouvert', async () => {
+  const pc = fakeWindows();
+  const before = pc.launcher.operation();
+  await pc.connect();
+  const after = pc.launcher.operation();
+  assert.notEqual(after, before);
+  assert.equal(pc.launcher.operation(), after);
+  await pc.launcher.closeRiot();
+  assert.notEqual(pc.launcher.operation(), after);
+});
+
 test('session lente à valider : pas prise pour un refus', async () => {
   const pc = fakeWindows({ loginAfter: 20 * SECOND });
   assert.deepEqual(await pc.connect(), { opened: true });
