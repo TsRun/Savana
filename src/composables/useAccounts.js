@@ -53,7 +53,7 @@ async function fetchAccounts() {
     accounts.value = await withSessions(await request('/smurfs'));
     loadError.value = '';
   } catch (err) {
-    loadError.value = `Impossible de charger les comptes (${err.message}).`;
+    loadError.value = `${err.message}.`;
   }
 }
 
@@ -114,7 +114,7 @@ async function saveNote(account, text) {
 async function deleteAccount(account) {
   const ok = await confirmed({
     title: `Supprimer ${accountName(account)} ?`,
-    message: 'Ses identifiants, ses notes et sa session enregistrée seront effacés de Savana. Impossible de revenir en arrière.',
+    message: 'Ses identifiants, ses notes et sa session seront effacés définitivement.',
     confirmText: 'Supprimer le compte',
     type: 'danger'
   });

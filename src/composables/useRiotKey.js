@@ -20,15 +20,15 @@ const askRiotKey = async (current) => {
     const { action, data } = await showConfirm({
       title: 'Clé API Riot',
       message: current
-        ? `Clé actuelle : ${current}\nColle une nouvelle clé pour la remplacer.`
-        : 'Savana en a besoin pour lire les rangs et les statistiques. Crée la tienne sur developer.riotgames.com, puis colle-la ici.',
+        ? `Clé actuelle : ${current}`
+        : 'Pour lire les rangs. Crée la tienne sur developer.riotgames.com.',
       error,
       confirmText: 'Enregistrer',
       cancelText: current ? 'Annuler' : 'Plus tard',
-      inputs: [{ key: 'riotKey', label: 'Clé API', placeholder: 'RGAPI-xxxxxxxx-xxxx', value: typed }]
+      inputs: [{ key: 'riotKey', label: current ? 'Nouvelle clé' : 'Clé API', placeholder: 'RGAPI-xxxxxxxx-xxxx', value: typed }]
     });
     if (action !== 'confirm') {
-      if (!current) showToast('Sans clé API, les rangs et les statistiques ne sont pas actualisés', 'info');
+      if (!current) showToast('Sans clé API, les rangs ne sont pas actualisés', 'info');
       return false;
     }
     typed = data.riotKey.trim();

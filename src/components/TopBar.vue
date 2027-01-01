@@ -21,8 +21,8 @@
       </select>
       <AppIcon name="chevron" :size="14" />
     </label>
-    <button type="button" class="bar-btn" :disabled="refreshing" title="Ctrl+R" @click="emit('refresh')">
-      <AppIcon name="sync" :class="{ spin: refreshing }" />Actualiser
+    <button type="button" class="bar-btn icon" :disabled="refreshing" aria-label="Actualiser" data-tip="Actualiser (Ctrl+R)" @click="emit('refresh')">
+      <AppIcon name="sync" :class="{ spin: refreshing }" />
     </button>
     <OptionsMenu @tour="emit('tour')" />
     <button type="button" class="bar-btn add" @click="emit('add')"><AppIcon name="plus" />Ajouter</button>
@@ -112,6 +112,7 @@ nav { display: flex; gap: 6px; }
 .queue select { appearance: none; height: 34px; padding: 0 28px 0 12px; border: 0; border-radius: var(--radius); background: none; cursor: pointer; }
 .queue select option { background: var(--surface-active); color: var(--text); }
 .queue svg { position: absolute; right: 9px; pointer-events: none; }
+.topbar :deep(.icon) { padding: 0 10px; }
 .topbar .add { background: var(--surface-active); color: var(--text); font-weight: 500; }
 .topbar .add:hover:not(:disabled) { background: var(--line); }
 .topbar .update { color: var(--green); white-space: nowrap; }

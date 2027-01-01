@@ -66,7 +66,7 @@ async function start() {
     queue.value = preferences?.stats_queue === 'flex' ? 'flex' : 'soloq';
     tourSeen = !!preferences?.tour_completed;
   } catch (err) {
-    loadError.value = `Savana n'a pas démarré correctement (${err.message}).`;
+    loadError.value = `Redémarre Savana (${err.message}).`;
     starting.value = false;
     return;
   }
@@ -139,7 +139,7 @@ async function onAccountAdded({ riotId, withSession }) {
 
 async function onFriendAdded(riotId) {
   adding.value = false;
-  showToast(`${splitRiotId(riotId).name} ajouté à tes amis`, 'success');
+  showToast(`${splitRiotId(riotId).name} ajouté`, 'success');
   await fetchFriends({ silent: true });
   refreshMissingFriends();
 }

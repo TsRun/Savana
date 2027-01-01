@@ -7,17 +7,18 @@
           <span class="ellipsis" :title="account.Pseudo">{{ id.name }}</span>
           <button type="button" class="btn-icon" title="Copier le Riot ID" aria-label="Copier le Riot ID" @click="copy(account.Pseudo, 'Riot ID copié')"><AppIcon name="copy" /></button>
         </h2>
-        <p class="hint">{{ id.tag }}{{ id.tag && ', ' }}<span :class="freshness.tone">{{ freshness.label }}</span></p>
+        <p class="hint">{{ [id.tag, account.Level && `niveau ${account.Level}`].filter(Boolean).join(', ') }}</p>
+        <p v-if="freshness" class="hint" :class="freshness.tone">{{ freshness.label }}</p>
       </div>
     </header>
 
     <dl v-if="account.Stats" class="stats" title="Sur les 20 dernières parties">
       <div v-if="role">
-        <dt class="sub">Rôle principal</dt>
+        <dt class="sub">Rôle</dt>
         <dd><img :src="role.icon" alt="" width="16" height="16">{{ role.label }}, {{ Math.round(account.Stats.role_percentage || 0) }} %</dd>
       </div>
       <div>
-        <dt class="sub">K/D/A, 20 dernières</dt>
+        <dt class="sub">K/D/A</dt>
         <dd>{{ decimal(account.Stats.avg_kills) }} / {{ decimal(account.Stats.avg_deaths) }} / {{ decimal(account.Stats.avg_assists) }} <span class="sub">({{ decimal(account.Stats.kda) }})</span></dd>
       </div>
     </dl>
@@ -107,11 +108,12 @@ const decimal = (n) => (n ?? 0).toLocaleString('fr-FR', { maximumFractionDigits:
 
 const freshness = computed(() => {
   const days = daysAgo(props.account.last_updated);
-  if (days === null) return { label: 'jamais actualisé', tone: '' };
-  return { label: days === 0 ? 'à jour aujourd\'hui' : `actualisé ${agoLabel(days)}`, tone: days >= 14 ? 'is-bad' : days >= 7 ? 'is-warning' : '' };
+  if (days !== null && days < 7) return null;
+  if (days === null) return { label: 'Jamais actualisé', tone: '' };
+  return { label: `Actualisé ${agoLabel(days)}`, tone: days >= 14 ? 'is-bad' : 'is-warning' };
 });
 const refused = computed(() => sessionState(props.account) === 'refused');
-const sessionLabel = computed(() => (refused.value ? 'Session refusée par Riot' : props.account.hasSession
+const sessionLabel = computed(() => (refused.value ? 'Refusée par Riot' : props.account.hasSession
   ? `Session : ${agoLabel(daysAgo(props.account.sessionSavedAt) ?? 0)}`
   : 'Aucune session'));
 

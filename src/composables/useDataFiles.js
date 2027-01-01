@@ -17,12 +17,12 @@ const askExportPassword = async () => {
   while (true) {
     const { action, data } = await showConfirm({
       title: 'Exporter les données',
-      message: 'Choisis un mot de passe pour protéger les identifiants de tes comptes dans le fichier. Il sera demandé à l\'import : sans lui, ils sont perdus.\nLes notes et les sessions ne sont pas dans le fichier.',
+      message: 'Sans ce mot de passe, les identifiants du fichier sont perdus. Notes et sessions ne sont pas exportées.',
       error,
       confirmText: 'Exporter',
       inputs: [
         { key: 'filePassword', label: 'Mot de passe du fichier', type: 'password' },
-        { key: 'again', label: 'Retape le mot de passe', type: 'password' }
+        { key: 'again', label: 'Retape-le', type: 'password' }
       ]
     });
     if (action !== 'confirm') return null;
@@ -59,10 +59,10 @@ async function importData(file) {
     while (true) {
       const { action, data: values } = await showConfirm({
         title: 'Importer les données',
-        message: `Le fichier contient ${plural(data.smurfs?.length || 0, 'compte')} et ${plural(data.friends?.length || 0, 'ami')}. Pour ceux que tu as déjà, les données les plus récentes sont gardées, et aucun identifiant n\'est effacé.`,
+        message: `${plural(data.smurfs?.length || 0, 'compte')} et ${plural(data.friends?.length || 0, 'ami')}. Les données les plus récentes sont gardées.`,
         error,
         confirmText: 'Importer',
-        inputs: isProtected ? [{ key: 'filePassword', label: 'Mot de passe choisi à l\'export', type: 'password' }] : []
+        inputs: isProtected ? [{ key: 'filePassword', label: 'Mot de passe du fichier', type: 'password' }] : []
       });
       if (action !== 'confirm') return;
       try {

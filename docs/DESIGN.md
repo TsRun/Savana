@@ -8,7 +8,7 @@ Une liste, pas des cartes. Savana sert à trouver un compte et à s'y connecter 
 
 ## Structure
 
-- **Barre du haut** (`TopBar`, 56 px) : la seule barre. Logo, onglets, recherche, SoloQ/Flex, Actualiser, Options, Ajouter, boutons de fenêtre. Elle sert de barre de titre déplaçable. Recherche, file, Actualiser et Ajouter agissent sur l'onglet ouvert.
+- **Barre du haut** (`TopBar`, 56 px) : la seule barre. Logo, onglets, recherche, SoloQ/Flex, Actualiser et Options (icônes seules), Ajouter, boutons de fenêtre. Elle sert de barre de titre déplaçable. Recherche, file, Actualiser et Ajouter agissent sur l'onglet ouvert.
 - **Liste** (`AccountRow`, `FriendsView`) : emblème de rang de 44 px, puis des colonnes à deux lignes (valeur, précision en dessous).
 - **Panneau** (`AccountPanel`, 336 px) : tout ce qui concerne le compte sélectionné. La modification se fait sur place, sans fenêtre. Les actions sur la session et la suppression restent visibles en bas.
 - **Fenêtres** (`AppDialog`) : `<dialog>` natif, 440 px, seulement pour ajouter ou confirmer.
@@ -41,17 +41,19 @@ L'interface tient sans débordement de 1100 x 700 (taille minimale) à 1920 x 10
 - Police Geist partout, chiffres tabulaires. 14 px pour le texte, 12,5 px pour les précisions, 13 px pour les aides, graisses 400 à 600.
 - Français, tutoiement, casse normale. Pas de majuscules espacées ni d'emoji.
 - Une action garde le même nom partout, du bouton au message de confirmation : « Se connecter », « Refaire la session », « Effacer la session », « Supprimer le compte », « Se déconnecter de Riot ».
-- Un bouton inactif est accompagné de sa raison. Une erreur dit ce qui a échoué et quoi faire.
+- L'écran se comprend sans lire de phrase. Une aide n'apparaît que si elle sert maintenant, jamais pour répéter un libellé ou une valeur voisine.
+- Confirmation : le titre pose la question, une phrase courte dit la seule conséquence qui compte. Message : une phrase courte. Liste vide : un titre et l'action pour en sortir.
+- Restent toujours écrits : l'étiquette d'un champ (jamais un placeholder à la place), la raison d'un bouton inactif, ce qu'une erreur demande de faire, ce qu'une suppression efface et qu'elle est définitive, la fermeture de Riot et LoL.
 
 ## Composants
 
-- **Boutons** : `.btn` avec `.btn-main` (clair, action principale de la zone, une seule), `.btn-go` (vert, se connecter), `.btn-plain` (neutre), `.btn-danger` (suppression). `.btn-text` pour les actions secondaires, `.btn-icon` pour une icône seule, toujours avec un `aria-label`.
+- **Boutons** : `.btn` avec `.btn-main` (clair, action principale de la zone, une seule), `.btn-go` (vert, se connecter), `.btn-plain` (neutre), `.btn-danger` (suppression). `.btn-text` pour les actions secondaires, `.btn-icon` pour une icône seule, toujours avec un `aria-label` et une infobulle (`title`, ou `data-tip` dans la barre du haut, visible aussi au clavier).
 - **Champs** : `.field` et `.field-box`, étiquette visible au-dessus. Un mot de passe n'est chargé et affiché qu'après un clic.
 - **Icônes** : `AppIcon`, au trait, dans la couleur du texte voisin.
 - **Menu Options** : flèches, Échap et retour du focus sur le bouton.
 - **Confirmations** : `useConfirm`, jamais `confirm()` ni `alert()`. Le titre nomme l'objet, le bouton reprend l'action. Une suppression place le focus sur « Annuler ».
 - **Messages** : `useToasts`, en bas à gauche. Ils passent sous les fenêtres : une erreur de fenêtre s'affiche dans la fenêtre.
-- **Listes vides** : `EmptyState`, une phrase et l'action pour en sortir.
+- **Listes vides** : `EmptyState`, un titre et l'action pour en sortir.
 
 ## Rayons, ombres, niveaux
 

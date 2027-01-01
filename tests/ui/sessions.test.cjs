@@ -239,7 +239,7 @@ test('« Refaire toutes les sessions » : session illisible, Riot est ouvert ava
 
 test('« Refaire toutes les sessions » : Riot tarde à s\'afficher, la fenêtre le dit', async () => {
   const ui = await redoAll({ loadSessionRiotOnly: () => ({ success: true, clientStarted: false }) });
-  assert.match(await ui.reply('cancel'), /Riot met du temps à s'ouvrir/);
+  assert.match(await ui.reply('cancel'), /Riot ne s'affiche pas/);
   await ui.done;
 });
 

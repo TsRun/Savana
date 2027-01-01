@@ -111,7 +111,7 @@ async function refreshAccounts(force = false) {
     if (alreadyTracking) return;
     const { timedOut } = await waitUntilDone(() => activeAccounts.value.size > 0);
     await fetchAccounts();
-    if (timedOut) showToast('L\'actualisation est toujours en cours', 'info');
+    if (timedOut) showToast('Actualisation toujours en cours', 'info');
     else if (force && accounts.value.length) {
       const updated = accounts.value.some(a => a.last_updated !== dates.get(a.id));
       if (updated) showToast('Comptes à jour', 'success');
@@ -129,7 +129,7 @@ async function refreshMissingAccounts() {
   const wanted = queue.value;
   const missing = accounts.value.filter(a => a.StatsState === 'pending').map(a => a.id);
   if (!missing.length) return;
-  showToast(`Calcul des statistiques ${QUEUES[wanted]} de ${plural(missing.length, 'compte')}`, 'info');
+  showToast(`Calcul des statistiques ${QUEUES[wanted]}`, 'info');
   await Promise.all(missing.map(id => request(`/smurfs/${id}/refresh`, { method: 'POST', timeout: TIMEOUT_MS, body: { queue: wanted } }).catch(() => {})));
   const { timedOut } = await waitUntilDone(anyActive(activeAccounts, missing));
   await fetchAccounts();

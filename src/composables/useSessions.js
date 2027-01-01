@@ -3,14 +3,14 @@ import { useApi } from './useApi';
 import { useToasts } from './useToasts';
 import { useConfirm } from './useConfirm';
 import { accountName, SESSION_OLD_DAYS, useAccounts } from './useAccounts';
-import { agoLabel, daysAgo } from '../utils/dates';
+import { daysAgo } from '../utils/dates';
 
 const { request } = useApi();
 const { showToast } = useToasts();
 const { showConfirm, confirmed, answer } = useConfirm();
 const { desktop, accounts, fetchAccounts, fetchCredentials, saveCredentials } = useAccounts();
 
-const DESKTOP_ONLY = 'Disponible seulement dans l\'application installée';
+const DESKTOP_ONLY = 'Seulement dans l\'application installée';
 
 // Reconnexion de tous les comptes en cours : bloque les autres actions de session
 const redoingAll = ref(false);
@@ -20,12 +20,12 @@ const opening = ref(0);
 
 const NOT_OPENED = {
   'session-refused': 'Riot refuse la session',
-  'riot-silent': 'Riot est ouvert, mais n\'indique pas si le compte est connecté. Réessaie.',
-  'riot-closed': 'Riot se ferme tout seul. Réessaie.',
-  'launch-refused': 'Riot est connecté, mais refuse de lancer LoL. Clique sur « Jouer » dans Riot.',
-  'league-closed': 'LoL se referme dès qu\'il démarre, même après plusieurs essais. Regarde s\'il affiche un message, ou redémarre le PC.',
-  'riot-background': 'Riot reste en arrière-plan. Ferme-le depuis la zone de notification de Windows, puis réessaie.',
-  timeout: 'Riot n\'a pas ouvert LoL à temps. Regarde s\'il affiche une mise à jour ou un message.'
+  'riot-silent': 'Riot ne répond pas. Réessaie.',
+  'riot-closed': 'Riot s\'est refermé. Réessaie.',
+  'launch-refused': 'clique sur « Jouer » dans Riot.',
+  'league-closed': 'il se referme aussitôt. Lis son message, ou redémarre le PC.',
+  'riot-background': 'ferme Riot dans la zone de notification de Windows, puis réessaie.',
+  timeout: 'Riot met trop de temps. Regarde s\'il affiche un message.'
 };
 
 /** 'ok' (à essayer, quel que soit son âge), 'refused' (Riot a refusé celle-ci) ou 'missing' */
@@ -79,11 +79,10 @@ const storeSession = async (account, { ask = false } = {}) => {
     const connected = login.riotId || 'un compte sans nom lisible';
     const ok = ask && await confirmed({
       title: 'Est-ce le bon compte ?',
-      message: `Riot est connecté à ${connected}, que Savana ne reconnaît pas.\nEnregistrer sa session pour ${account.Pseudo} ? Elle remplacera celle qui existe.`,
-      confirmText: 'Oui, enregistrer',
-      cancelText: 'Non'
+      message: `Riot est connecté à ${connected}, inconnu de Savana. Sa session remplacera celle de ${account.Pseudo}.`,
+      confirmText: 'Enregistrer'
     });
-    if (!ok) throw new Error(`Riot est connecté à ${connected}, que Savana ne reconnaît pas`);
+    if (!ok) throw new Error(`Riot est connecté à ${connected}, inconnu de Savana`);
   }
 
   const res = await desktop.saveSession(account.SessionKey);
@@ -103,7 +102,7 @@ const askManualLogin = async (account, { title, intro = '', cancelText, thirdTex
   const before = { username: current?.username || account.UserName || '', password: current?.password || '' };
   const { action, data } = await showConfirm({
     title,
-    message: `${intro && `${intro}\n`}Connecte-toi à ${accountName(account)} dans le client Riot, en cochant « Rester connecté ».\nSavana détecte la connexion et enregistre la session.`,
+    message: `${intro && `${intro}\n`}Connecte-toi dans Riot en cochant « Rester connecté ».`,
     confirmText: 'C\'est fait',
     cancelText,
     thirdText,
@@ -140,7 +139,7 @@ async function connect(account) {
   const name = accountName(account);
   const ok = await confirmed({
     title: `Se connecter à ${name} ?`,
-    message: 'Riot et LoL vont se fermer, puis se rouvrir sur ce compte.',
+    message: 'Riot et LoL vont se fermer.',
     confirmText: 'Se connecter'
   });
   if (!ok) return;
@@ -183,8 +182,8 @@ const openSession = async (account) => {
       announceOpened(name);
       renewSession(account);
     }
-    if (result === 'session-refused') await signInAndOpen(account, `Riot refuse la session de ${name} : elle a expiré ou a été fermée.`);
-    if (result === 'signed-out') await signInAndOpen(account, `Riot s'est déconnecté de ${name} avant d'ouvrir LoL.`);
+    if (result === 'session-refused') await signInAndOpen(account, 'Riot refuse la session enregistrée.');
+    if (result === 'signed-out') await signInAndOpen(account, 'Riot s\'est déconnecté avant d\'ouvrir LoL.');
   } catch (err) {
     announceNotOpened(name, err.message);
   }
@@ -233,8 +232,8 @@ async function redoSession(account) {
     const login = await readRiotLogin();
     if (login.account?.id !== account.id) {
       const { action } = await showConfirm({
-        title: `Refaire la session de ${name}`,
-        message: `${sessionNote(account)}\nRiot et LoL vont se fermer, puis Riot s'ouvre pour que tu te connectes à ce compte. LoL s'ouvre ensuite.`,
+        title: `Refaire la session de ${name} ?`,
+        message: 'Riot et LoL vont se fermer, puis tu te connectes dans Riot.',
         confirmText: 'Ouvrir Riot',
         thirdText: account.hasSession ? 'Essayer la session actuelle' : ''
       });
@@ -257,18 +256,12 @@ const openRiotOnly = async () => {
   if (!res.success) throw new Error(res.error || 'Riot ne s\'ouvre pas');
 };
 
-const sessionNote = (account) => {
-  if (!account.hasSession) return 'Aucune session enregistrée pour ce compte.';
-  const refused = sessionState(account) === 'refused' ? ', refusée par Riot au dernier essai' : '';
-  return `Session enregistrée ${agoLabel(daysAgo(account.sessionSavedAt) ?? 0)}${refused}.`;
-};
-
 /** Efface la session enregistrée, sans toucher au compte. */
 async function forgetSession(account) {
   const name = accountName(account);
   const ok = await confirmed({
     title: `Effacer la session de ${name} ?`,
-    message: 'Le compte reste dans Savana, mais il faudra refaire sa session pour s\'y connecter en un clic.',
+    message: 'C\'est définitif : il faudra te reconnecter dans Riot.',
     confirmText: 'Effacer la session',
     type: 'danger'
   });
@@ -288,8 +281,8 @@ async function signOut() {
   if (!desktop) return showToast(DESKTOP_ONLY, 'error');
   const ok = await confirmed({
     title: 'Se déconnecter de Riot ?',
-    message: 'Riot et LoL vont se fermer, puis Riot se rouvre sans compte. Les sessions enregistrées dans Savana ne changent pas.',
-    confirmText: 'Fermer Riot et LoL',
+    message: 'Riot et LoL vont se fermer. Tes sessions enregistrées restent.',
+    confirmText: 'Se déconnecter',
     type: 'danger'
   });
   if (!ok) return;
@@ -315,7 +308,7 @@ const redoOne = async (account, position, total) => {
   if (stopped) return 'stopped';
   if (res.success) {
     loggedIn = res.clientStarted && (await desktop.checkRiotLogin()).loggedIn;
-    if (!res.clientStarted) intro = 'Riot met du temps à s\'ouvrir. S\'il ne s\'affiche pas, passe ce compte.';
+    if (!res.clientStarted) intro = 'Si Riot ne s\'affiche pas, passe ce compte.';
   } else if (res.error === 'no-session') {
     await openRiotOnly(); // session absente ou illisible
   } else {
@@ -341,7 +334,7 @@ async function redoAllSessions() {
   if (!accounts.value.length) return showToast('Aucun compte enregistré', 'error');
   const ok = await confirmed({
     title: 'Refaire toutes les sessions ?',
-    message: 'Savana ouvre Riot pour chaque compte et réenregistre sa session. Quand la session actuelle ne marche plus, tu te connectes toi-même.\nRiot et LoL vont se fermer, puis Savana remet le compte connecté au départ.',
+    message: 'Riot et LoL vont se fermer. Si une session ne marche plus, tu te connectes dans Riot.',
     confirmText: 'Commencer'
   });
   if (!ok) return;
@@ -363,7 +356,7 @@ async function redoAllSessions() {
       if (login.loggedIn) {
         const backup = await desktop.backupRiotSession();
         toPutBack = backup.success;
-        if (!backup.success) problems.push(`Le compte connecté au départ n'est pas remis : ${backup.error || 'erreur inconnue'}`);
+        if (!backup.success) problems.push(`Le compte de départ n'est pas remis : ${backup.error || 'erreur inconnue'}`);
         const account = list.find(a => a.id === login.account?.id);
         if (account) {
           await storeSession(account);
@@ -392,7 +385,7 @@ async function redoAllSessions() {
     desktop.updateLaunchStatus({ status: 'idle' });
     if (toPutBack) {
       const back = await desktop.restoreRiotSession().catch(err => ({ success: false, error: err.message }));
-      if (!back.success) problems.push(`Compte connecté au départ non remis : ${back.error || 'erreur inconnue'}`);
+      if (!back.success) problems.push(`Compte de départ non remis : ${back.error || 'erreur inconnue'}`);
     }
   } finally {
     redoingAll.value = false;

@@ -19,7 +19,7 @@
           </button>
         </div>
       </div>
-      <p v-if="hasCredentials" class="sub">Ctrl+U copie l'identifiant et Ctrl+P le mot de passe, même depuis Riot.</p>
+      <p v-if="hasCredentials" class="sub">Ctrl+U et Ctrl+P les copient, même dans Riot.</p>
       <p class="sr-only" role="status">{{ copied ? 'Copié' : '' }}</p>
 
       <div class="actions">

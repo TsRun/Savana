@@ -1,14 +1,13 @@
 <template>
   <AppDialog title="Ajouter un compte" @close="emit('close')">
     <section v-if="desktop" class="import">
-      <p class="hint">Déjà connecté à ce compte dans Riot ? Savana l'ajoute avec sa session.</p>
       <button type="button" class="btn btn-plain btn-wide" :disabled="!!busy" @click="importConnected">
-        {{ busy === 'import' ? 'Lecture du compte en cours' : 'Ajouter le compte connecté à Riot' }}
+        {{ busy === 'import' ? 'Lecture en cours' : 'Ajouter le compte connecté à Riot' }}
       </button>
     </section>
 
     <form @submit.prevent="submit">
-      <p v-if="desktop" class="or">Ou saisis-le</p>
+      <p v-if="desktop" class="or">ou</p>
       <RiotIdInput v-model="riotId" />
       <div class="field">
         <label :for="`${id}-username`">Identifiant (facultatif)</label>
@@ -24,7 +23,7 @@
         </div>
       </div>
       <p v-if="error" class="is-bad" role="alert">{{ error }}</p>
-      <button type="submit" class="btn btn-main btn-wide" :disabled="!!busy">{{ busy === 'add' ? 'Ajout en cours' : 'Ajouter ce compte' }}</button>
+      <button type="submit" class="btn btn-main btn-wide" :disabled="!!busy">{{ busy === 'add' ? 'Ajout en cours' : 'Ajouter' }}</button>
     </form>
   </AppDialog>
 </template>
@@ -79,7 +78,7 @@ const submit = () => run('add', async () => {
 const importConnected = () => run('import', async () => {
   const current = await readRiotAccount();
   if (!current.loggedIn) throw new Error(`${notLoggedIn(current)}. Connecte-toi dans Riot, puis réessaie.`);
-  if (!current.riotId) throw new Error('Riot ne donne pas encore le nom de ce compte. Réessaie dans quelques secondes, ou saisis-le.');
+  if (!current.riotId) throw new Error('Nom du compte pas encore connu. Réessaie dans quelques secondes, ou saisis-le.');
   const fullRiotId = current.riotId;
   // Compte déjà enregistré (409) : on met seulement sa session à jour
   const { SessionKey } = await add(fullRiotId).catch(err => {
@@ -87,7 +86,7 @@ const importConnected = () => run('import', async () => {
     throw err;
   });
   const saved = await desktop.saveSession(SessionKey);
-  if (!saved.success) throw new Error(`Compte ajouté, mais sa session n'a pas pu être enregistrée : ${saved.error}`);
+  if (!saved.success) throw new Error(`Compte ajouté, mais pas sa session : ${saved.error}`);
   return { riotId: fullRiotId, withSession: true };
 });
 </script>

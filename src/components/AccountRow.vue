@@ -3,16 +3,16 @@
     <RankEmblem :tier="rank?.tier" />
     <div class="cell">
       <button type="button" class="name ellipsis" :aria-pressed="selected" :title="account.Pseudo" @click="emit('select')">{{ id.name }}</button>
-      <div class="sub ellipsis">{{ id.tag }}{{ id.tag && ', ' }}niveau {{ account.Level || 'inconnu' }}</div>
+      <div class="sub ellipsis">{{ id.tag }}</div>
     </div>
     <div class="cell">
       <template v-if="rank">
         <div class="strong ellipsis">{{ tierLabel(rank) }}</div>
-        <div class="sub ellipsis">{{ rankDetail(rank) }}</div>
+        <div class="sub ellipsis" :title="rankDetail(rank)">{{ rankDetail(rank) }}</div>
       </template>
       <template v-else>
         <div class="strong ellipsis">Non classé</div>
-        <div class="sub ellipsis">Aucune partie classée</div>
+        <div v-if="account.Level" class="sub ellipsis">Niveau {{ account.Level }}</div>
       </template>
     </div>
     <div class="cell">
@@ -23,7 +23,7 @@
     </div>
     <div class="cell">
       <ChampionIcons v-if="account.Stats?.best_champions?.length" :stats="account.Stats" />
-      <div v-else-if="rank" class="sub">{{ account.StatsState === 'pending' ? 'Pas encore calculé' : 'Aucune partie récente' }}</div>
+      <div v-else-if="rank && account.StatsState === 'pending'" class="sub">À calculer</div>
     </div>
     <div class="action">
       <span v-if="connected" class="connected"><span class="dot"></span>Connecté</span>
@@ -61,8 +61,8 @@ const wins = computed(() => record(accountRank(props.account, props.queue), prop
 const session = computed(() => sessionState(props.account));
 const hint = computed(() => sessionHint(props.account));
 const hintDetail = computed(() => (session.value === 'refused'
-  ? 'Riot a refusé cette session au dernier essai. Tu peux la réessayer depuis le panneau du compte.'
-  : 'Elle marche peut-être encore : essaie de te connecter.'));
+  ? 'À réessayer depuis le panneau du compte'
+  : 'Elle marche peut-être encore'));
 </script>
 
 <style scoped>

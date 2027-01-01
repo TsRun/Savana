@@ -1,7 +1,7 @@
 <template>
   <div ref="root" class="options" @keydown="onKeydown" @focusout="onFocusout">
-    <button ref="trigger" type="button" class="bar-btn" aria-haspopup="menu" :aria-expanded="open" @click="toggle">
-      <AppIcon name="options" />Options
+    <button ref="trigger" type="button" class="bar-btn icon" aria-haspopup="menu" aria-label="Options" data-tip="Options" :aria-expanded="open" @click="toggle">
+      <AppIcon name="options" />
     </button>
     <ul v-if="open" class="menu" role="menu" aria-label="Options">
       <template v-for="(item, i) in items" :key="item.label">

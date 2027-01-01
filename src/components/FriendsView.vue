@@ -2,10 +2,9 @@
   <main class="friends">
     <template v-if="friends.length">
       <div class="top">
-        <p class="hint">{{ plural(friends.length, 'ami') }}, du mieux classé au moins bien classé</p>
-        <label class="mine"><input v-model="withMine" type="checkbox">Inclure mes comptes</label>
+        <label class="mine"><input v-model="withMine" type="checkbox">Avec mes comptes</label>
       </div>
-      <p v-if="loadError" class="is-bad banner" role="alert">{{ loadError }}</p>
+      <p v-if="loadError" class="is-bad banner" role="alert">Amis non actualisés : {{ loadError }}</p>
       <div v-if="players.length" class="head sub" aria-hidden="true">
         <span></span><span>Joueur</span><span>Rang</span><span>Victoires</span><span>Rôle</span><span>Champions</span><span></span>
       </div>
@@ -14,11 +13,11 @@
           <RankEmblem :tier="player.rank?.tier" />
           <div class="cell">
             <div class="name"><span class="ellipsis" :title="player.riotId">{{ player.name }}</span><span v-if="player.mine" class="you">Toi</span></div>
-            <div class="sub ellipsis">{{ player.tag }}{{ player.tag && ', ' }}{{ player.updated }}</div>
+            <div class="sub ellipsis">{{ [player.tag, player.updated].filter(Boolean).join(', ') }}</div>
           </div>
           <div class="cell">
             <div class="strong ellipsis">{{ player.rank ? tierLabel(player.rank) : 'Non classé' }}</div>
-            <div class="sub ellipsis">{{ player.rank ? rankDetail(player.rank) : 'Aucune partie classée' }}</div>
+            <div v-if="player.rank" class="sub ellipsis" :title="rankDetail(player.rank)">{{ rankDetail(player.rank) }}</div>
           </div>
           <div class="cell">
             <template v-if="player.wins">
@@ -34,7 +33,7 @@
           </div>
           <div class="cell">
             <ChampionIcons v-if="player.stats?.best_champions?.length" :stats="player.stats" show-winrate />
-            <div v-else class="sub">{{ player.pending ? 'Pas encore calculé' : 'Aucune partie récente' }}</div>
+            <div v-else-if="player.pending" class="sub">À calculer</div>
           </div>
           <div class="actions">
             <template v-if="!player.mine">
@@ -46,7 +45,7 @@
           </div>
         </li>
       </ul>
-      <EmptyState v-else title="Aucun ami trouvé" :text="`Aucun nom ne contient « ${search} ».`">
+      <EmptyState v-else title="Aucun ami trouvé">
         <button type="button" class="btn btn-plain" @click="search = ''">Effacer la recherche</button>
       </EmptyState>
     </template>
@@ -54,8 +53,8 @@
     <EmptyState v-else-if="loadError" title="Amis indisponibles" :text="loadError">
       <button type="button" class="btn btn-main" @click="fetchFriends()">Réessayer</button>
     </EmptyState>
-    <EmptyState v-else-if="loading" title="Chargement des amis" />
-    <EmptyState v-else title="Ajoute ton premier ami" text="Suis son rang, son rôle et ses champions, et compare-les aux tiens.">
+    <EmptyState v-else-if="loading" title="Chargement" />
+    <EmptyState v-else title="Aucun ami">
       <button type="button" class="btn btn-main" @click="emit('add')">Ajouter un ami</button>
     </EmptyState>
   </main>
@@ -88,7 +87,7 @@ const player = ({ riotId, rank, stats, updatedAt, ...rest }) => {
     rank: rank?.tier ? rank : null,
     wins: record(rank, stats),
     role: roleInfo(stats?.main_role),
-    updated: days === null ? 'jamais actualisé' : days === 0 ? 'à jour aujourd\'hui' : `actualisé ${agoLabel(days)}`,
+    updated: days === null ? 'jamais actualisé' : days < 7 ? '' : `actualisé ${agoLabel(days)}`,
     ...rest
   };
 };

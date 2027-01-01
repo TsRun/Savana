@@ -7,7 +7,7 @@
       <h2 :id="id">{{ step.title }}</h2>
       <p class="text">{{ step.text }}</p>
       <div class="actions">
-        <button v-if="!last" type="button" class="btn-text" @click="emit('finish')">Passer la visite</button>
+        <button v-if="!last" type="button" class="btn-text" @click="emit('finish')">Passer</button>
         <button v-if="index" type="button" class="btn btn-plain" @click="index--">Précédent</button>
         <button type="button" class="btn btn-main" @click="last ? emit('finish') : index++">{{ last ? 'Terminer' : 'Suivant' }}</button>
       </div>
@@ -22,12 +22,10 @@ const emit = defineEmits(['finish']);
 
 // target : ce que l'étape montre. Absent de l'écran (aucun compte, version web) : l'étape est passée.
 const STEPS = [
-  { title: 'Bienvenue dans Savana', text: 'Tous tes comptes League of Legends, avec leur rang et leurs identifiants. En quelques étapes, voici l\'essentiel.' },
-  { target: '.topbar .add', title: 'Ajouter un compte', text: 'Connecte-toi au compte dans Riot en cochant « Rester connecté », puis ajoute-le ici : Savana enregistre sa session.' },
-  { target: '.row .action', title: 'Se connecter en un clic', text: 'Savana ferme Riot, remet la session du compte et ouvre LoL. Une vieille session marche parfois encore : essaie. Si Riot la refuse, le bouton te dit de la refaire.' },
-  { target: '.options', title: 'Ne te déconnecte jamais dans Riot ou dans LoL', text: 'La session enregistrée ne marcherait plus. Pour quitter un compte, passe par Options, puis « Se déconnecter de Riot ».' },
-  { target: '.panel', title: 'Le compte sélectionné', text: 'Copie ou modifie ses identifiants, garde des notes, et retrouve ses statistiques. C\'est aussi ici que tu supprimes un compte.' },
-  { target: '.settings', title: 'Tes réglages LoL partout', text: 'Enregistre les réglages d\'un compte, puis applique-les à un autre quand il est connecté à LoL. Les anciens réglages peuvent toujours être remis.' }
+  { target: '.topbar .add', title: 'Ajouter un compte', text: 'Connecte-toi dans Riot en cochant « Rester connecté », puis ajoute le compte ici.' },
+  { target: '.row .action', title: 'Se connecter en un clic', text: 'Savana ferme Riot et LoL, puis les rouvre sur ce compte.' },
+  { target: '.options', title: 'Ne te déconnecte jamais dans Riot', text: 'Ta session ne marcherait plus : passe par Options, puis « Se déconnecter de Riot ».' },
+  { target: '.settings', title: 'Tes réglages LoL partout', text: 'Applique les mêmes touches et options à tous tes comptes.' }
 ];
 const steps = STEPS.filter(s => !s.target || document.querySelector(s.target));
 
