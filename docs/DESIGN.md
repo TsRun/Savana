@@ -29,7 +29,7 @@ L'interface tient sans débordement de 1100 x 700 (taille minimale) à 1920 x 10
 | `--text-muted` | Précisions, en-têtes de colonnes, étiquettes |
 | `--text-strong` | Onglet actif, survol du bouton principal |
 | `--green`, `--green-text`, `--green-bg` | Se connecter, compte connecté, réussite, focus |
-| `--amber`, `--amber-line` | À faire : session à refaire, données vieillies |
+| `--amber`, `--amber-line` | À faire : session à refaire (absente ou refusée, jamais seulement vieille), données vieillies |
 | `--red`, `--red-bg` | Erreur, suppression |
 
 - Taux de victoire : vert à partir de 55 %, rouge sous 50 %, neutre entre les deux.

@@ -77,6 +77,7 @@ Three processes work together:
 - `load-session` and `open-league` return `{ success, opened, reason }`. Success is only announced on `opened`; `session-refused` leads to a manual login, then `open-league`.
 - Every account switch opens LoL. Only "Refaire toutes les sessions" (`load-session-riot-only`) stops at Riot.
 - A session is only saved for the account Riot says is logged in (`storeSession`). `readRiotAccount` gives the local PUUID and Riot ID, `POST /api/smurfs/identify` finds the Savana account. The local PUUID rarely equals the stored one (the Riot API encrypts PUUIDs per key), so a mismatch alone never means another account. Never read the Riot ID from Riot's logs.
+- `electron/sessionStore.cjs` owns the saved sessions (atomic writes). `load-session` marks a file as refused (`refused.json` next to it, tied to its mtime) only on `session-refused` while online. Saving a session or opening LoL clears the mark. Any other failure, `signed-out` included (Riot had accepted the account first), never marks.
 - The last request wins: `closeRiot()`, a new switch or `cancel()` ends the one in progress.
 
 ### Account notes
@@ -113,7 +114,7 @@ L'UI suit le système de design documenté dans `docs/DESIGN.md` (tokens dans `s
 
 - **Rank memory**: If Riot API returns unranked but DB has a previous rank, the old rank is kept and displayed as "Last Season"
 - **PUUID correction**: If API returns 404, the app re-resolves PUUID from Riot ID and updates the DB
-- **Session age tracking**: the saved session file's mtime gives its age (`get-saved-sessions`); UI warns if >7 days old
+- **Session state** (`sessionState` in `useSessions.js`): a saved session can always be tried, whatever its age (shown after 7 days, from the file's mtime, as a hint only). "Session à refaire" means none is saved, or Riot refused this exact file
 - **Stats per queue**: smurf `stats_json` is `{ soloq, flex }` (missing key = never computed, `null` = no games). Legacy shapes (`stats_30_soloq`, friend `stats`/`filter`) are normalized at read time by `normalizeSmurfStats` / `normalizeFriendStats`
 - **API errors never erase data**: a failed queue keeps its previous stats, an unranked/failed league call keeps the previous rank (accounts and friends alike)
 - **Frameless window**: The top bar (`src/components/TopBar.vue`) is also the title bar, window controls go through IPC

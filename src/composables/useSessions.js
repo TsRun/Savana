@@ -2,8 +2,8 @@ import { ref } from 'vue';
 import { useApi } from './useApi';
 import { useToasts } from './useToasts';
 import { useConfirm } from './useConfirm';
-import { accountName, SESSION_MAX_DAYS, useAccounts } from './useAccounts';
-import { daysAgo } from '../utils/dates';
+import { accountName, SESSION_OLD_DAYS, useAccounts } from './useAccounts';
+import { agoLabel, daysAgo } from '../utils/dates';
 
 const { request } = useApi();
 const { showToast } = useToasts();
@@ -28,11 +28,17 @@ const NOT_OPENED = {
   timeout: 'Riot n\'a pas ouvert LoL à temps. Regarde s\'il affiche une mise à jour ou un message.'
 };
 
-/** 'ok', 'old' (Riot la refuse souvent) ou 'missing' */
+/** 'ok' (à essayer, quel que soit son âge), 'refused' (Riot a refusé celle-ci) ou 'missing' */
 export const sessionState = (account) => {
   if (!account.hasSession) return 'missing';
-  const age = daysAgo(account.sessionSavedAt);
-  return age !== null && age > SESSION_MAX_DAYS ? 'old' : 'ok';
+  return account.sessionRefused ? 'refused' : 'ok';
+};
+
+/** Indication sous le bouton de la ligne, '' s'il n'y a rien à dire. */
+export const sessionHint = (account) => {
+  if (sessionState(account) === 'refused') return 'Refusée par Riot';
+  const age = account.hasSession ? daysAgo(account.sessionSavedAt) : null;
+  return age > SESSION_OLD_DAYS ? `Session de ${age} jours` : '';
 };
 
 const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -141,14 +147,17 @@ async function connect(account) {
   await openSession(account);
 }
 
-/** Attend que LoL soit ouvert. Rend 'opened', 'session-refused' ou 'cancelled', et lève une erreur sinon. */
+// Riot est ouvert sur son écran de connexion : il suffit de s'y connecter
+const TO_SIGN_IN = ['session-refused', 'signed-out'];
+
+/** Attend que LoL soit ouvert. Rend 'opened', 'session-refused', 'signed-out' ou 'cancelled', et lève une erreur sinon. */
 const waitForLeague = async (open) => {
   opening.value++;
   try {
     const res = await open();
     if (!res.success) throw new Error(res.error || 'erreur inconnue');
     if (res.opened) return 'opened';
-    if (res.reason === 'session-refused' || res.reason === 'cancelled') return res.reason;
+    if (TO_SIGN_IN.includes(res.reason) || res.reason === 'cancelled') return res.reason;
     throw new Error(NOT_OPENED[res.reason] || 'erreur inconnue');
   } finally {
     opening.value--;
@@ -163,9 +172,10 @@ const openSession = async (account) => {
   const name = accountName(account);
   try {
     const result = await waitForLeague(() => desktop.loadSession(account.SessionKey));
+    await fetchAccounts(); // session refusée, ou qui ne l'est plus
     if (result === 'opened') announceOpened(name);
-    // Riot est déjà ouvert sur son écran de connexion
     if (result === 'session-refused') await signInAndOpen(account, `Riot refuse la session de ${name} : elle a expiré ou a été fermée.`);
+    if (result === 'signed-out') await signInAndOpen(account, `Riot s'est déconnecté de ${name} avant d'ouvrir LoL.`);
   } catch (err) {
     announceNotOpened(name, err.message);
   }
@@ -194,7 +204,7 @@ const storeAndOpen = async (account) => {
     const result = await waitForLeague(() => desktop.openLeague());
     if (result === 'opened') announceOpened(name);
     // Pas de nouvelle fenêtre : l'utilisateur vient de se connecter, il tournerait en rond
-    if (result === 'session-refused') announceNotOpened(name, 'Riot n\'est connecté à aucun compte');
+    if (TO_SIGN_IN.includes(result)) announceNotOpened(name, 'Riot n\'est connecté à aucun compte');
   } catch (err) {
     announceNotOpened(name, err.message);
   }
@@ -237,8 +247,8 @@ const openRiotOnly = async () => {
 
 const sessionNote = (account) => {
   if (!account.hasSession) return 'Aucune session enregistrée pour ce compte.';
-  const age = daysAgo(account.sessionSavedAt);
-  return `Session enregistrée ${age === 0 ? "aujourd'hui" : age === 1 ? 'hier' : `il y a ${age} jours`}.`;
+  const refused = sessionState(account) === 'refused' ? ', refusée par Riot au dernier essai' : '';
+  return `Session enregistrée ${agoLabel(daysAgo(account.sessionSavedAt) ?? 0)}${refused}.`;
 };
 
 /** Efface la session enregistrée, sans toucher au compte. */

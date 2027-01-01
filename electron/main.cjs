@@ -1,11 +1,11 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, globalShortcut } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, globalShortcut, net } = require('electron');
 const path = require('path');
-const fs = require('fs');
 const os = require('os');
 const { exec, fork } = require('child_process');
 const { promisify } = require('util');
 const { killProcesses, listProcesses, getAllPossibleRiotPaths, startRiot } = require('./riotTokens.cjs');
-const { createRiotSession, SESSION_FILE } = require('./riotSession.cjs');
+const { createRiotSession } = require('./riotSession.cjs');
+const { createSessionStore } = require('./sessionStore.cjs');
 const { createRiotLauncher } = require('./riotLaunch.cjs');
 const { readRiotLogin, readRiotAccount, requestLeagueLaunch, isLeagueUpdating } = require('./riotLogin.cjs');
 const { createLaunchLog } = require('./launchLog.cjs');
@@ -307,94 +307,7 @@ ipcMain.handle('wait-riot-login', async (event, { timeout = 60000 } = {}) => {
 // SESSION MANAGEMENT
 // =====================================================
 
-// Chaque compte a son dossier `sessions/<session_key>/`, où session_key est une
-// clé aléatoire stockée en base (jamais le pseudo : un Riot ID change, et deux
-// pseudos peuvent se ressembler). Le YAML Riot, qui contient les jetons de
-// connexion, est chiffré avec le coffre Windows (safeStorage / DPAPI).
-const SESSION_FILE_ENC = 'RiotGamesPrivateSettings.yaml.enc';
-const SESSION_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
-
-function sessionsRoot() {
-  return path.join(app.getPath('userData'), 'sessions');
-}
-
-function getSessionDir(filename, { create = false } = {}) {
-  if (!SESSION_NAME_RE.test(String(filename || ''))) throw new Error('Nom de session invalide');
-  const sessionDir = path.join(sessionsRoot(), filename);
-  if (create && !fs.existsSync(sessionDir)) fs.mkdirSync(sessionDir, { recursive: true });
-  return sessionDir;
-}
-
-function canUseSafeStorage() {
-  try { return safeStorage.isEncryptionAvailable(); } catch { return false; }
-}
-
-// Écrit le YAML de session (chiffré si possible) et supprime l'éventuelle copie en clair.
-// `mtime` permet de conserver la date de sauvegarde d'origine lors d'une migration.
-function writeSessionFile(sessionDir, content, mtime = null) {
-  fs.mkdirSync(sessionDir, { recursive: true });
-  const plainPath = path.join(sessionDir, SESSION_FILE);
-  const encPath = path.join(sessionDir, SESSION_FILE_ENC);
-  let written;
-  if (canUseSafeStorage()) {
-    const tmp = encPath + '.tmp';
-    fs.writeFileSync(tmp, safeStorage.encryptString(content.toString('utf8')));
-    fs.renameSync(tmp, encPath);
-    fs.rmSync(plainPath, { force: true });
-    written = encPath;
-  } else {
-    console.warn('[Session] safeStorage indisponible, session écrite en clair');
-    fs.writeFileSync(plainPath, content);
-    written = plainPath;
-  }
-  if (mtime) {
-    try { fs.utimesSync(written, mtime, mtime); } catch (e) { }
-  }
-}
-
-// Renvoie le contenu du YAML de session (Buffer) ou null si aucune session.
-function readSessionFile(sessionDir) {
-  const encPath = path.join(sessionDir, SESSION_FILE_ENC);
-  if (fs.existsSync(encPath)) {
-    return Buffer.from(safeStorage.decryptString(fs.readFileSync(encPath)), 'utf8');
-  }
-  const plainPath = path.join(sessionDir, SESSION_FILE);
-  if (fs.existsSync(plainPath)) return fs.readFileSync(plainPath);
-  return null;
-}
-
-function sessionFileStat(sessionDir) {
-  for (const f of [SESSION_FILE_ENC, SESSION_FILE]) {
-    const p = path.join(sessionDir, f);
-    if (fs.existsSync(p)) return fs.statSync(p);
-  }
-  return null;
-}
-
-function removeSessionFiles(sessionDir) {
-  for (const f of [SESSION_FILE_ENC, SESSION_FILE]) {
-    try { fs.rmSync(path.join(sessionDir, f), { force: true }); } catch (e) { }
-  }
-}
-
-// Chiffre au démarrage les sessions encore stockées en clair (versions précédentes).
-function sealLegacySessions() {
-  if (!canUseSafeStorage()) return;
-  const root = sessionsRoot();
-  if (!fs.existsSync(root)) return;
-  for (const name of fs.readdirSync(root)) {
-    const dir = path.join(root, name);
-    const plainPath = path.join(dir, SESSION_FILE);
-    try {
-      if (!fs.statSync(dir).isDirectory() || !fs.existsSync(plainPath)) continue;
-      const { mtime } = fs.statSync(plainPath);
-      writeSessionFile(dir, fs.readFileSync(plainPath), mtime);
-      console.log(`[Session] Session chiffrée: ${name}`);
-    } catch (e) {
-      console.error(`[Session] Chiffrement impossible pour ${name}:`, e.message);
-    }
-  }
-}
+const sessionStore = createSessionStore({ root: path.join(app.getPath('userData'), 'sessions'), vault: safeStorage });
 
 ipcMain.handle('save-session', async (event, { filename }) => {
   try {
@@ -408,9 +321,8 @@ ipcMain.handle('save-session', async (event, { filename }) => {
     const content = riotSession.read();
     if (!content) throw new Error('Fichier RiotGamesPrivateSettings.yaml non trouvé (Lancez Riot Client une fois)');
 
-    const sessionDir = getSessionDir(filename, { create: true });
-    writeSessionFile(sessionDir, content);
-    console.log(`[Save] Session saved: ${sessionDir}`);
+    sessionStore.write(filename, content);
+    console.log(`[Save] Session saved: ${filename}`);
     return { success: true, message: 'Session sauvegardée' };
   } catch (error) {
     console.error('[Save] Error:', error.message);
@@ -418,37 +330,11 @@ ipcMain.handle('save-session', async (event, { filename }) => {
   }
 });
 
-// Migration des anciens dossiers nommés d'après le pseudo (`Pseudo_TAG`) vers la
-// clé de session du compte. Un ancien nom partagé par plusieurs comptes est
-// ambigu : on le laisse tel quel plutôt que risquer d'attribuer la mauvaise session.
 // Uniquement dans l'app installée : en dev, la base (et donc les clés) diffère
 // alors que le dossier sessions est le même.
-ipcMain.handle('migrate-sessions', async (event, mappings) => {
-  const result = { migrated: 0, skipped: 0 };
-  if (!app.isPackaged || !Array.isArray(mappings)) return result;
-  const counts = new Map();
-  for (const m of mappings) {
-    if (m && m.legacy) counts.set(m.legacy, (counts.get(m.legacy) || 0) + 1);
-  }
-  for (const { key, legacy } of mappings) {
-    try {
-      if (!key || !legacy || key === legacy) continue;
-      const legacyDir = getSessionDir(legacy);
-      const targetDir = getSessionDir(key);
-      if (!fs.existsSync(legacyDir) || !sessionFileStat(legacyDir)) continue;
-      if (counts.get(legacy) > 1 || fs.existsSync(targetDir)) {
-        result.skipped++;
-        console.warn(`[Session] Migration ignorée pour ${legacy} (ambigu ou déjà migré)`);
-        continue;
-      }
-      fs.renameSync(legacyDir, targetDir);
-      result.migrated++;
-      console.log(`[Session] Migrée: ${legacy} -> ${key}`);
-    } catch (e) {
-      console.error(`[Session] Migration échouée pour ${legacy}:`, e.message);
-    }
-  }
-  return result;
+ipcMain.handle('migrate-sessions', (event, mappings) => {
+  if (!app.isPackaged || !Array.isArray(mappings)) return { migrated: 0, skipped: 0 };
+  return sessionStore.migrate(mappings);
 });
 
 ipcMain.handle('update-launch-status', (event, data) => {
@@ -458,11 +344,18 @@ ipcMain.handle('update-launch-status', (event, data) => {
 // Changement de compte : LoL est ouvert (`opened`), ou `reason` dit pourquoi il ne l'est pas
 ipcMain.handle('load-session', async (event, { filename }) => {
   try {
-    const sessionContent = readSessionFile(getSessionDir(filename));
-    if (!sessionContent) throw new Error('Aucune session sauvegardée pour ce compte');
+    const session = sessionStore.read(filename);
+    if (!session) throw new Error('Aucune session sauvegardée pour ce compte');
     const result = await launcher.switchAccount(() => {
-      riotSession.write(sessionContent);
+      riotSession.write(session.content);
     });
+    // Seul un refus de Riot marque la session, et pas sans Internet, où il ne peut pas la valider
+    try {
+      if (result.opened) sessionStore.clearRefusal(filename);
+      else if (result.reason === 'session-refused' && net.isOnline()) sessionStore.markRefused(filename, session.savedAt);
+    } catch (error) {
+      console.error('[Load] Refus non noté:', error.message);
+    }
     console.log(`[Load] ${result.opened ? 'LoL ouvert' : `LoL non ouvert : ${result.reason}`}`);
     return { success: true, ...result };
   } catch (error) {
@@ -501,7 +394,7 @@ ipcMain.handle('load-session-riot-only', async (event, { filename, timeout = 300
   try {
     let content = null;
     try {
-      content = readSessionFile(getSessionDir(filename));
+      content = sessionStore.read(filename)?.content;
     } catch (e) {
       console.error('[RiotOnly] Session illisible:', e.message);
     }
@@ -528,32 +421,17 @@ ipcMain.handle('launch-riot-only', async () => {
 ipcMain.handle('delete-session', async (event, { filename }) => {
   try {
     if (!filename) throw new Error('Filename requis');
-    const sessionDir = getSessionDir(filename);
-    if (fs.existsSync(sessionDir)) {
-      fs.rmSync(sessionDir, { recursive: true, force: true });
-    }
+    sessionStore.remove(filename);
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
   }
 });
 
-ipcMain.handle('get-saved-sessions', async () => {
+ipcMain.handle('get-saved-sessions', () => {
   try {
-    const sessionsDir = sessionsRoot();
-    if (!fs.existsSync(sessionsDir)) return [];
-
-    const sessions = [];
-    for (const name of fs.readdirSync(sessionsDir)) {
-      const dir = path.join(sessionsDir, name);
-      try {
-        if (!fs.statSync(dir).isDirectory()) continue;
-        const stat = sessionFileStat(dir);
-        if (stat) sessions.push({ name, savedAt: stat.mtime.toISOString() });
-      } catch (e) { }
-    }
-    return sessions;
-  } catch (error) {
+    return sessionStore.list();
+  } catch {
     return [];
   }
 });
@@ -573,7 +451,7 @@ ipcMain.handle('backup-riot-session', () => {
   try {
     const content = riotSession.read();
     if (!content) throw new Error('fichier de session de Riot introuvable');
-    writeSessionFile(getSessionDir('_backup', { create: true }), content);
+    sessionStore.write('_backup', content);
     return { success: true };
   } catch (e) {
     return { success: false, error: e.message };
@@ -582,11 +460,10 @@ ipcMain.handle('backup-riot-session', () => {
 
 ipcMain.handle('restore-riot-session', async () => {
   try {
-    const backupDir = getSessionDir('_backup');
-    const content = readSessionFile(backupDir);
-    if (!content) throw new Error('copie introuvable');
-    await riotSession.putBack(content);
-    removeSessionFiles(backupDir);
+    const backup = sessionStore.read('_backup');
+    if (!backup) throw new Error('copie introuvable');
+    await riotSession.putBack(backup.content);
+    sessionStore.remove('_backup');
     return { success: true };
   } catch (e) {
     return { success: false, error: e.message };
@@ -595,7 +472,7 @@ ipcMain.handle('restore-riot-session', async () => {
 
 app.whenReady().then(() => {
   if (!alone) return;
-  sealLegacySessions();
+  sessionStore.sealLegacy();
   lolSettings = setupLolSettings({
     ipcMain,
     userDataDir: app.getPath('userData'),

@@ -86,7 +86,7 @@
 - **Choix** : une ligne par compte, un panneau à droite pour le compte sélectionné, une seule barre en haut qui sert aussi de barre de titre. Charte dans `docs/DESIGN.md`.
 - **Effets pour l'utilisateur** :
   - Plus de carte qui se retourne : identifiants et notes se modifient dans le panneau, avec un bouton pour enregistrer.
-  - Le bouton de la ligne dit l'état : « Se connecter », « Connecté » (seulement si le client LoL le confirme) ou « Session à refaire » (absente ou de plus de 7 jours).
+  - Le bouton de la ligne dit l'état : « Se connecter », « Connecté » (seulement si le client LoL le confirme) ou « Session à refaire » (absente ou refusée par Riot, voir la décision du 2027-01-01).
   - Les réglages LoL suivent le compte sélectionné et ne s'écrivent que s'il est connecté à LoL.
   - Une actualisation qui n'a mis à jour aucun compte affiche une erreur, au lieu d'annoncer une réussite.
 
@@ -149,3 +149,11 @@
 - **Choix** : Savana reconnaît cet état en 4 secondes, réveille Riot en relançant son programme, puis redemande LoL. Trois relances au plus, de plus en plus espacées. Si Riot ne se réveille pas en 20 secondes, il est fermé et rouvert une seule fois.
 - **Effets pour l'utilisateur** : la barre d'état dit que LoL s'est refermé et que Savana le relance. S'il se referme à chaque fois, Savana s'arrête et le dit. Un journal local (`launch.log`, sans nom de compte ni identifiant) garde les étapes pour comprendre un échec.
 - **Pas encore prouvé avec le vrai Riot depuis Savana** : que relancer son programme sans argument le réveille, et ce que répond son API quand il dort. Les mesures publiques du projet `Crauzer/ritoclient` vont dans ce sens (services absents, réveil en moins de 3 secondes), d'où la fermeture de secours. La raison pour laquelle LoL se referme au premier démarrage reste inconnue.
+
+## 2027-01-01 : une vieille session reste utilisable
+
+- **Question** : après 7 jours, la ligne ne proposait plus que « Session à refaire », alors que la session marche parfois encore et que rien ne permet de le savoir à l'avance.
+- **Options envisagées** : allonger le délai ; tester la session auprès de Riot avant de l'afficher (écarté : on n'interroge pas ses serveurs avec les jetons) ; laisser essayer et ne retenir que les vrais refus.
+- **Choix** : « Se connecter » reste disponible quel que soit l'âge, affiché discrètement après 7 jours (« Session de 12 jours »). « Session à refaire » n'apparaît que sans session, ou si Riot a refusé celle-ci. Le refus est retenu après un redémarrage et s'efface dès que la session est réenregistrée ou que LoL s'ouvre avec elle. Elle peut encore être essayée depuis le panneau du compte.
+- **Ce qui n'est pas un refus** : Riot muet, LoL qui se ferme, délai dépassé, arrêt, PC sans Internet, ou compte connecté puis déconnecté par Riot.
+- **« Refaire toutes les sessions »** garde son périmètre : tous les comptes, en essayant d'abord la session enregistrée, même vieille ou refusée.

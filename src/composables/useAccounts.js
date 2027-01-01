@@ -10,8 +10,8 @@ const { confirmed } = useConfirm();
 
 const desktop = window.electronAPI?.isElectron ? window.electronAPI : null;
 
-// Au-delà, Riot refuse souvent la session enregistrée
-export const SESSION_MAX_DAYS = 7;
+// Au-delà, l'âge de la session est affiché : elle marche encore parfois, elle reste donc utilisable
+export const SESSION_OLD_DAYS = 7;
 
 const accounts = ref([]);
 const loadError = ref('');
@@ -37,8 +37,11 @@ const withSessions = async (list) => {
   if (!desktop) return list;
   try {
     await migrateSessions(list);
-    const saved = new Map((await desktop.getSavedSessions()).map(s => [s.name, s.savedAt]));
-    return list.map(a => ({ ...a, hasSession: saved.has(a.SessionKey), sessionSavedAt: saved.get(a.SessionKey) || null }));
+    const saved = new Map((await desktop.getSavedSessions()).map(s => [s.name, s]));
+    return list.map(a => {
+      const session = saved.get(a.SessionKey);
+      return { ...a, hasSession: !!session, sessionSavedAt: session?.savedAt || null, sessionRefused: !!session?.refused };
+    });
   } catch (err) {
     console.error('Lecture des sessions impossible :', err);
     return list;

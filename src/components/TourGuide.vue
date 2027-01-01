@@ -24,7 +24,7 @@ const emit = defineEmits(['finish']);
 const STEPS = [
   { title: 'Bienvenue dans Savana', text: 'Tous tes comptes League of Legends, avec leur rang et leurs identifiants. En quelques étapes, voici l\'essentiel.' },
   { target: '.topbar .add', title: 'Ajouter un compte', text: 'Connecte-toi au compte dans Riot en cochant « Rester connecté », puis ajoute-le ici : Savana enregistre sa session.' },
-  { target: '.row .action', title: 'Se connecter en un clic', text: 'Savana ferme Riot, remet la session du compte et ouvre LoL. Une session dure quelques jours : après 7 jours, le bouton te dit de la refaire.' },
+  { target: '.row .action', title: 'Se connecter en un clic', text: 'Savana ferme Riot, remet la session du compte et ouvre LoL. Une vieille session marche parfois encore : essaie. Si Riot la refuse, le bouton te dit de la refaire.' },
   { target: '.options', title: 'Ne te déconnecte jamais dans Riot ou dans LoL', text: 'La session enregistrée ne marcherait plus. Pour quitter un compte, passe par Options, puis « Se déconnecter de Riot ».' },
   { target: '.panel', title: 'Le compte sélectionné', text: 'Copie ou modifie ses identifiants, garde des notes, et retrouve ses statistiques. C\'est aussi ici que tu supprimes un compte.' },
   { target: '.settings', title: 'Tes réglages LoL partout', text: 'Enregistre les réglages d\'un compte, puis applique-les à un autre quand il est connecté à LoL. Les anciens réglages peuvent toujours être remis.' }

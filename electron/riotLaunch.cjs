@@ -111,6 +111,7 @@ function createRiotLauncher({
     let leagueSeen = false;
     let leagueLost = false;      // LoL s'est refermé et n'a pas encore été redemandé
     let loggedIn = false;
+    let accountSeen = false;     // même avant un redémarrage de Riot : la session marchait
     let loginSince = startedAt;
     let outSince = null;
     let uiSeen = false;          // au démarrage, l'interface de Riot n'est pas encore là : il ne dort pas
@@ -179,11 +180,13 @@ function createRiotLauncher({
           else loseLeague(hiddenSince);
         }
 
-        if (login === 'in') loggedIn = true;
+        if (login === 'in') loggedIn = accountSeen = true;
         if (login === 'in' || (login === 'out' && visible)) wokenAt = null;
         // Endormi ou mal réveillé, Riot répond comme si personne n'était connecté
         outSince = login === 'out' && !asleep && wokenAt === null ? outSince ?? now() : null;
-        if (outSince !== null && now() - outSince >= REFUSED_AFTER_MS) return { opened: false, reason: 'session-refused' };
+        if (outSince !== null && now() - outSince >= REFUSED_AFTER_MS) {
+          return { opened: false, reason: accountSeen ? 'signed-out' : 'session-refused' };
+        }
         if (!loggedIn && now() - loginSince >= LOGIN_TIMEOUT_MS) return { opened: false, reason: 'riot-silent' };
 
         if (!running(...RIOT)) {
@@ -280,7 +283,7 @@ function createRiotLauncher({
     },
     /**
      * Ferme tout, écrit la session du compte puis ouvre LoL.
-     * @returns {Promise<{opened: boolean, reason?: 'session-refused'|'riot-silent'|'riot-closed'|'launch-refused'|'league-closed'|'riot-background'|'timeout'|'cancelled'}>}
+     * @returns {Promise<{opened: boolean, reason?: 'session-refused'|'signed-out'|'riot-silent'|'riot-closed'|'launch-refused'|'league-closed'|'riot-background'|'timeout'|'cancelled'}>}
      */
     switchAccount: (injectSession) => run(async (operation) => {
       await close(operation);

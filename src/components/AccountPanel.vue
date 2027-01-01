@@ -54,6 +54,9 @@
     <LolSettingsSection v-if="lol.available" :lol="lol" :name="id.name" />
 
     <footer>
+      <div v-if="desktop && refused">
+        <button type="button" class="btn-text" :disabled="redoingAll" @click="connect(account)">Essayer la session actuelle</button>
+      </div>
       <div v-if="desktop">
         <button type="button" class="btn-text" :disabled="redoingAll" @click="redoSession(account)">Refaire la session</button>
         <button v-if="account.hasSession" type="button" class="btn-text" :disabled="redoingAll" @click="forgetSession(account)">Effacer la session</button>
@@ -79,7 +82,7 @@ import LolSettingsSection from './LolSettingsSection.vue';
 import RankEmblem from './RankEmblem.vue';
 import { useAccounts } from '../composables/useAccounts';
 import { useClipboard } from '../composables/useClipboard';
-import { useSessions } from '../composables/useSessions';
+import { sessionState, useSessions } from '../composables/useSessions';
 import { useToasts } from '../composables/useToasts';
 import { roleInfo, shownRank, splitRiotId } from '../utils/riot';
 import { agoLabel, daysAgo } from '../utils/dates';
@@ -92,7 +95,7 @@ const props = defineProps({
 });
 
 const { desktop, notesAvailable, notes, saveNote, fetchCredentials, saveCredentials, fetchAccounts, deleteAccount } = useAccounts();
-const { redoingAll, redoSession, forgetSession } = useSessions();
+const { redoingAll, connect, redoSession, forgetSession } = useSessions();
 const { copy } = useClipboard();
 const { showToast } = useToasts();
 
@@ -107,7 +110,8 @@ const freshness = computed(() => {
   if (days === null) return { label: 'jamais actualisé', tone: '' };
   return { label: days === 0 ? 'à jour aujourd\'hui' : `actualisé ${agoLabel(days)}`, tone: days >= 14 ? 'is-bad' : days >= 7 ? 'is-warning' : '' };
 });
-const sessionLabel = computed(() => (props.account.hasSession
+const refused = computed(() => sessionState(props.account) === 'refused');
+const sessionLabel = computed(() => (refused.value ? 'Session refusée par Riot' : props.account.hasSession
   ? `Session : ${agoLabel(daysAgo(props.account.sessionSavedAt) ?? 0)}`
   : 'Aucune session'));
 

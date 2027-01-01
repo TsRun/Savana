@@ -191,6 +191,14 @@ test('session refusée : reconnue en moins d\'une minute, sans relancer Riot en 
   assert.equal(pc.requests.length, 0);
 });
 
+test('compte connecté puis déconnecté par Riot : ce n\'est pas un refus de la session', async () => {
+  const pc = fakeWindows({ refuses: Infinity });
+  const { sleep } = pc.deps;
+  pc.deps.sleep = async (ms) => { await sleep(ms); if (pc.time > 20 * SECOND) pc.login = 'out'; };
+  pc.launcher = createRiotLauncher(pc.deps);
+  assert.deepEqual(await pc.launcher.switchAccount(() => {}), { opened: false, reason: 'signed-out' });
+});
+
 test('session lente à valider : pas prise pour un refus', async () => {
   const pc = fakeWindows({ loginAfter: 20 * SECOND });
   assert.deepEqual(await pc.connect(), { opened: true });

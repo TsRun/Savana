@@ -253,3 +253,61 @@ test('identifiants saisis pendant une connexion : gardés seulement si elle est 
     assert.equal(ui.sent.filter(r => r.method === 'PUT' && r.url.endsWith('/smurfs/1/credentials')).length, count, action);
   }
 });
+
+// === ÂGE ET REFUS DE LA SESSION ===
+
+const daysOld = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+test('l\'âge d\'une session ne bloque jamais « Se connecter »', async () => {
+  const { sessionState, sessionHint } = await loadModules('composables/useSessions.js');
+  for (const days of [0, 7, 12, 400]) assert.equal(sessionState({ hasSession: true, sessionSavedAt: daysOld(days) }), 'ok');
+  assert.equal(sessionState({ hasSession: false }), 'missing');
+  assert.equal(sessionState({ hasSession: true, sessionRefused: true, sessionSavedAt: daysOld(1) }), 'refused');
+
+  assert.equal(sessionHint({ hasSession: true, sessionSavedAt: daysOld(3) }), '');
+  assert.equal(sessionHint({ hasSession: true, sessionSavedAt: daysOld(12) }), 'Session de 12 jours');
+  assert.equal(sessionHint({ hasSession: true, sessionRefused: true, sessionSavedAt: daysOld(12) }), 'Refusée par Riot');
+  assert.equal(sessionHint({ hasSession: false }), '');
+});
+
+test('le refus vient de l\'application, il est relu avec la liste', async () => {
+  const ui = await setup({ desktop: { getSavedSessions: () => [{ name: 'k1', savedAt: daysOld(2), refused: true }, { name: 'k2', savedAt: daysOld(20), refused: false }] } });
+  assert.deepEqual(ui.accounts.accounts.value.map(a => a.sessionRefused), [true, false]);
+});
+
+test('refus de Riot : la liste est relue même si la reconnexion est annulée', async () => {
+  let refused = false;
+  const ui = await setup({ desktop: {
+    loadSession: () => { refused = true; return { success: true, opened: false, reason: 'session-refused' }; },
+    getSavedSessions: () => [{ name: 'k1', savedAt: daysOld(2), refused }]
+  } });
+  const done = ui.sessions.connect(ui.account);
+  await ui.reply('confirm');
+  await ui.reply('cancel');
+  await done;
+  assert.equal(ui.accounts.accounts.value[0].sessionRefused, true);
+});
+
+test('Riot déconnecte le compte en route : reconnexion proposée, sans parler de refus', async () => {
+  const ui = await setup({ session: { success: true, opened: false, reason: 'signed-out' } });
+  const done = ui.sessions.connect(ui.account);
+  await ui.reply('confirm');
+  const text = await ui.reply('confirm', ui.signIn);
+  assert.match(text, /s'est déconnecté/);
+  assert.doesNotMatch(text, /refuse/);
+  await done;
+  assert.match(ui.toasts().at(-1), /^success: LoL est ouvert/);
+});
+
+test('LoL ouvert avec une session refusée avant : la marque disparaît', async () => {
+  let refused = true;
+  const ui = await setup({ desktop: {
+    loadSession: () => { refused = false; return { success: true, opened: true }; },
+    getSavedSessions: () => [{ name: 'k1', savedAt: daysOld(12), refused }]
+  } });
+  const done = ui.sessions.connect(ui.accounts.accounts.value[0]);
+  await ui.reply('confirm');
+  await done;
+  await tick();
+  assert.equal(ui.accounts.accounts.value[0].sessionRefused, false);
+});

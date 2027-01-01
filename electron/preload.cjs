@@ -43,7 +43,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Mettre à jour le statut de l'overlay depuis le renderer
   updateLaunchStatus: (data) => ipcRenderer.invoke('update-launch-status', data),
 
-  // Lister les sessions sauvegardées
+  // Lister les sessions sauvegardées : [{ name, savedAt, refused }]
   getSavedSessions: () => {
     return ipcRenderer.invoke('get-saved-sessions');
   },
