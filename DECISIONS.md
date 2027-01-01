@@ -174,7 +174,7 @@
 - **Doublons** : le client LoL retire en silence l'ancienne touche. Savana signale les deux lignes et n'applique rien tant que le doublon reste.
 - **Pas encore vérifié avec un vrai LoL** : l'effet en jeu de chaque réglage modifié.
 
-## 2027-01-01 : deux fois moins de texte à l'écran
+## 2027-01-01 : moins de texte à l'écran
 
 - **Question** : l'application expliquait trop, l'essentiel se perdait dans les phrases d'aide.
 - **Choix** : une aide n'apparaît que si elle sert maintenant. Actualiser et Options deviennent des icônes, les confirmations tiennent en une phrase, la visite passe de 6 à 4 étapes. Règles dans `docs/DESIGN.md`, section Texte.
