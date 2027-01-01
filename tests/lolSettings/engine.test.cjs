@@ -54,6 +54,7 @@ const backups = (puuid = ALT) => {
   const folder = path.join(dir, 'backups', puuid);
   return fs.existsSync(folder) ? fs.readdirSync(folder).sort() : [];
 };
+const keysOf = ({ changes }) => changes.keys.map(({ label, from, to }) => `${label} : ${from} → ${to}`);
 const spell1 = (puuid) => lol.settings(puuid).input.GameEvents.evtCastSpell1;
 
 beforeEach(async () => {
@@ -104,6 +105,18 @@ test('aucune écriture sans clic : démarrage, connexion, changement de compte, 
   assert.deepEqual(backups(), []);
 });
 
+test('compte connecté : relu à chaque demande, null s\'il est inconnu ou si personne n\'est connecté', async () => {
+  const engine = newEngine();
+  lol.loggedIn = MAIN;
+  assert.equal(await engine.connectedKey(), 'k-main');
+  lol.loggedIn = ALT;
+  assert.equal(await engine.connectedKey(), 'k-alt');
+  engine.setAccounts([ACCOUNTS[0]]);
+  assert.equal(await engine.connectedKey(), null);
+  lol.loggedIn = null;
+  assert.equal(await engine.connectedKey(), null);
+});
+
 test('arrêté, le suivi ne demande plus rien à LoL', async () => {
   const engine = newEngine({ pollMs: 5 });
   engine.start();
@@ -140,7 +153,7 @@ test('ré-enregistrer garde la version précédente, qui peut être reprise', as
   assert.equal(mine.riotId, 'secondaire#euw');
   assert.equal(mine.previous.length, 1);
   assert.equal(mine.previous[0].riotId, 'Principal#EUW');
-  assert.ok(mine.previous[0].changes.keys.includes('Sort 1 : A → Q'));
+  assert.ok(keysOf(mine.previous[0]).includes('Sort 1 : [a] → [q]'));
 
   engine.useVersion(mine.previous[0].savedAt);
   ({ mine } = newEngine().getState());
@@ -206,7 +219,7 @@ test('boutons inactifs avec leur raison, et refus au clic', async () => {
     assert.match(engine.getState().blocked.apply, pattern);
     assert.equal(lol.writes.length, 0);
   };
-  await blockedApply(/n'est pas ouvert/);
+  await blockedApply(/Ouvre LoL/);
   lol.loggedIn = ALT;
   await blockedApply(/Enregistre d'abord/);
   assert.equal(engine.getState().blocked.save, null);
@@ -226,8 +239,8 @@ test('boutons inactifs avec leur raison, et refus au clic', async () => {
 
   lol.addAccount('puuid-inconnu', 'Inconnu#EUW');
   lol.loggedIn = 'puuid-inconnu';
-  await blockedApply(/pas dans Savana/);
-  await assert.rejects(engine.save(), /pas dans Savana/);
+  await blockedApply(/Ajoute d'abord ce compte/);
+  await assert.rejects(engine.save(), /Ajoute d'abord ce compte/);
 
   lol.loggedIn = ALT;
   engine.locate = () => null;
@@ -241,8 +254,8 @@ test('attente après une connexion : le client peut servir les réglages du comp
   engine.timings.settleMs = 60;
   lol.loggedIn = MAIN;
   await engine.tick();
-  await assert.rejects(engine.apply(), /quelques secondes/);
-  await assert.rejects(engine.save(), /quelques secondes/);
+  await assert.rejects(engine.apply(), /charge les réglages/);
+  await assert.rejects(engine.save(), /charge les réglages/);
   await new Promise(r => setTimeout(r, 70));
   await engine.tick();
   assert.equal(engine.getState().blocked.apply, null);
@@ -263,7 +276,7 @@ test('PersistedSettings.json en lecture seule : signalé, écriture refusée, en
 test('partie lancée entre deux écritures : la seconde n\'a pas lieu, l\'historique permet de revenir', async () => {
   const engine = await engineWithMine();
   lol.onRequest = (route) => { if (route === PATCH_GAME) lol.phase = 'InProgress'; };
-  await assert.rejects(engine.apply(), /en partie.*historique/s);
+  await assert.rejects(engine.apply(), /en partie.*remets les anciens/s);
   assert.ok(!lol.writes.some(w => w.route === PATCH_INPUT));
   assert.deepEqual(backups(), ['original.json']);
 });
@@ -326,14 +339,14 @@ test('valeur refusée par le client : comptée, le reste est appliqué', async (
 test('erreur ou fermeture du client pendant l\'écriture : échec expliqué, nouvel essai possible', async () => {
   const engine = await engineWithMine();
   lol.fail[PATCH_INPUT] = 500;
-  await assert.rejects(engine.apply(), /HTTP 500.*historique/s);
+  await assert.rejects(engine.apply(), /HTTP 500.*remets les anciens/s);
   lol.fail = {};
   const result = await engine.apply();
   assert.equal(result.type, 'written');
   assert.equal(engine.history('k-alt').length, 2);
 
   await lol.close({ keepLockfile: true });
-  await assert.rejects(engine.apply(), /n'est pas ouvert/);
+  await assert.rejects(engine.apply(), /Ouvre LoL/);
 });
 
 // ---------- Historique et remise en place ----------
@@ -349,13 +362,13 @@ test('historique : date, touches changées, remise en place toujours réversible
   assert.equal(entry.action, 'apply');
   assert.ok(Date.parse(entry.savedAt));
   assert.equal(entry.changes.count, 5);
-  assert.deepEqual(entry.changes.keys.sort(), ['Sort 1 : Q → A', 'Sort 1, lancer rapide (Ahri) : X → touche générale']);
+  assert.deepEqual(keysOf(entry).sort(), ['Sort 1 : [q] → [a]', 'Sort 1, lancer rapide (Ahri) : [x] → touche générale']);
 
   assert.equal((await engine.putBack('k-alt', 'original')).type, 'written');
   assert.deepEqual(lol.settings(ALT), before);
   const history = engine.history('k-alt');
   assert.deepEqual(history.map(h => h.action), ['put-back', 'apply']);
-  assert.ok(history[0].changes.keys.includes('Sort 1 : A → Q'));
+  assert.ok(keysOf(history[0]).includes('Sort 1 : [a] → [q]'));
 
   await engine.putBack('k-alt', history[0].id);
   assert.deepEqual(lol.settings(ALT), applied);
@@ -378,15 +391,15 @@ test('remettre : refusé sur un autre compte, sans LoL, en partie ou pour une en
   const count = lol.writes.length;
 
   lol.loggedIn = MAIN;
-  await assert.rejects(engine.putBack('k-alt', 'original'), /le compte dont viennent/);
+  await assert.rejects(engine.putBack('k-alt', 'original'), /Connecte d'abord ce compte/);
   assert.equal(engine.history('k-alt').length, 1, 'historique visible même déconnecté');
   lol.loggedIn = null;
-  await assert.rejects(engine.putBack('k-alt', 'original'), /n'est pas ouvert/);
+  await assert.rejects(engine.putBack('k-alt', 'original'), /Ouvre LoL/);
   lol.loggedIn = ALT;
   lol.phase = 'InProgress';
   await assert.rejects(engine.putBack('k-alt', 'original'), /en partie/);
   lol.phase = 'None';
-  await assert.rejects(engine.putBack('k-alt', '2020-01-01T00-00-00-000Z'), /introuvables/);
+  await assert.rejects(engine.putBack('k-alt', '2020-01-01T00-00-00-000Z'), /illisibles/);
   await assert.rejects(engine.putBack('k-alt', '../../state'), /inconnue/);
   assert.equal(lol.writes.length, count);
 });
@@ -431,8 +444,8 @@ test('fichiers de la synchro automatique : modèle et sauvegardes repris sans pe
   const history = engine.history('k-alt');
   assert.deepEqual(history.map(h => h.id), ['2026-12-29T18-10-00-000Z', '2026-12-29T17-50-01-123Z', 'original']);
   assert.equal(history[0].changes, null, 'changement inconnu : non inventé');
-  assert.deepEqual(history[1].changes.keys, ['Sort 1 : Q → E']);
-  assert.deepEqual(history[2].changes.keys, ['Sort 1 : Q → E']);
+  assert.deepEqual(keysOf(history[1]), ['Sort 1 : [q] → [e]']);
+  assert.deepEqual(keysOf(history[2]), ['Sort 1 : [q] → [e]']);
 
   // Ni la restauration en attente ni l'exclusion n'ont d'effet
   lol.loggedIn = ALT;

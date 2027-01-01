@@ -1,10 +1,9 @@
 <template>
   <AppDialog title="Ajouter un ami" @close="emit('close')">
     <form @submit.prevent="submit">
-      <p class="hint">Son rang et ses statistiques s'affichent dans l'onglet Amis. Il n'en est pas prévenu.</p>
       <RiotIdInput v-model="riotId" />
       <p v-if="error" class="is-bad" role="alert">{{ error }}</p>
-      <button type="submit" class="btn btn-main btn-wide" :disabled="busy">{{ busy ? 'Ajout en cours' : 'Ajouter cet ami' }}</button>
+      <button type="submit" class="btn btn-main btn-wide" :disabled="busy">{{ busy ? 'Ajout en cours' : 'Ajouter' }}</button>
     </form>
   </AppDialog>
 </template>
@@ -31,7 +30,7 @@ const submit = async () => {
   error.value = '';
   try {
     await request('/friends', { method: 'POST', body: { riotId: riotId.value } });
-    emit('added', riotId.value);
+    emit('added');
   } catch (err) {
     error.value = err.message;
   } finally {

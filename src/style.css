@@ -129,6 +129,32 @@ h1, h2, h3, h4 { font-weight: 600; line-height: 1.2; }
 .btn-icon:hover:enabled { color: var(--text); background: var(--surface-active); }
 .btn-icon:disabled { opacity: 0.4; }
 
+/* Infobulle d'un bouton en icône seule, au survol comme au clavier */
+[data-tip] { position: relative; }
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: var(--z-menu);
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  background: var(--surface-active);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--speed);
+}
+[data-tip]:is(:hover, :focus-visible)::after { visibility: visible; opacity: 1; }
+[data-tip][aria-expanded='true']::after { visibility: hidden; }
+
 /* Champs */
 .field > label, .field > .label { display: block; margin-bottom: 4px; font-size: 12.5px; color: var(--text-muted); }
 .field-box {

@@ -32,15 +32,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('save-session', { filename });
   },
 
-  // Charger la session pour le smurf
-  loadSession: (filename, options = {}) => {
-    return ipcRenderer.invoke('load-session', { filename, ...options });
+  // Changer de compte : rend { success, opened, reason } quand LoL est ouvert, ou ne le sera pas
+  loadSession: (filename) => {
+    return ipcRenderer.invoke('load-session', { filename });
   },
+
+  // Ouvrir LoL sur le compte déjà connecté à Riot, même réponse
+  openLeague: () => ipcRenderer.invoke('open-league'),
+
+  // Garder les jetons que Riot remplace une fois LoL ouvert : rend { renewed } après une minute au plus
+  renewSession: (filename) => ipcRenderer.invoke('renew-session', { filename }),
 
   // Mettre à jour le statut de l'overlay depuis le renderer
   updateLaunchStatus: (data) => ipcRenderer.invoke('update-launch-status', data),
 
-  // Lister les sessions sauvegardées
+  // Lister les sessions sauvegardées : [{ name, savedAt, refused }]
   getSavedSessions: () => {
     return ipcRenderer.invoke('get-saved-sessions');
   },
@@ -65,15 +71,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('launch-riot-only');
   },
 
-  // Wait for Riot Client to connect
-  waitRiotClient: (options = {}) => {
-    return ipcRenderer.invoke('wait-riot-client', options);
-  },
-
   // Check if Riot Client is logged in (via lockfile + local API)
   checkRiotLogin: () => {
     return ipcRenderer.invoke('check-riot-login');
   },
+
+  // Compte connecté à Riot : { state, loggedIn, puuid, riotId }
+  readRiotAccount: () => ipcRenderer.invoke('read-riot-account'),
 
   // Poll until Riot Client is logged in (or timeout)
   waitRiotLogin: (options = {}) => {
@@ -105,7 +109,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('reset-riot-client');
   },
 
-  // Réglages LoL enregistrés, appliqués et remis à la demande (electron/lolSettings)
+  // Réglages LoL enregistrés, modifiés, appliqués et remis (electron/lolSettings)
   lolSettings: {
     getState: () => ipcRenderer.invoke('lol-settings:get-state'),
     setAccounts: (accounts) => ipcRenderer.invoke('lol-settings:set-accounts', accounts),
@@ -113,6 +117,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     save: () => ipcRenderer.invoke('lol-settings:save'),
     useVersion: (savedAt) => ipcRenderer.invoke('lol-settings:use-version', savedAt),
     apply: () => ipcRenderer.invoke('lol-settings:apply'),
+    page: () => ipcRenderer.invoke('lol-settings:page'),
+    edit: (id, change) => ipcRenderer.invoke('lol-settings:edit', id, change),
+    undo: (id) => ipcRenderer.invoke('lol-settings:undo', id),
+    setAutomatic: (on) => ipcRenderer.invoke('lol-settings:set-automatic', on),
+    setExcluded: (key, excluded) => ipcRenderer.invoke('lol-settings:set-excluded', key, excluded),
     putBack: (key, id) => ipcRenderer.invoke('lol-settings:put-back', key, id),
     onState: (callback) => ipcRenderer.on('lol-settings:state', (_event, state) => callback(state))
   },

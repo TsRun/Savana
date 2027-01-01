@@ -2,10 +2,16 @@
 // Les requêtes passent de toute façon une par une par le limiteur de riotApi.js :
 // une seule file garde l'ordre d'arrivée et donne un état lisible à l'interface.
 
+import { sqliteTime } from './sqliteTime.js';
+
 const handlers = {};   // kind -> async (id) => void
 const queue = [];      // { kind, id }
 let current = null;    // élément en cours
 let processing = false;
+const attempts = new Map(); // `${kind}:${id}` -> fin du dernier essai, réussi ou non
+
+// Délai minimal entre deux actualisations automatiques d'un même joueur
+const COOLDOWN_MS = 10 * 60 * 1000;
 
 export function registerSyncHandler(kind, fn) {
   handlers[kind] = fn;
@@ -20,6 +26,17 @@ export function enqueueSync(kind, id) {
   if (same(current) || queue.some(same)) return;
   queue.push({ kind, id: numId });
   process();
+}
+
+/** Faut-il actualiser ce joueur automatiquement ? Un échec récent compte aussi, sinon il serait retenté sans fin. */
+export function isSyncDue(kind, id, lastUpdated) {
+  const last = Math.max(sqliteTime(lastUpdated), attempts.get(`${kind}:${Number(id)}`) || 0);
+  return Date.now() - last > COOLDOWN_MS;
+}
+
+/** Permet de tout retenter tout de suite (nouvelle clé API). */
+export function forgetAttempts() {
+  attempts.clear();
 }
 
 export function queuedSyncIds(kind) {
@@ -48,6 +65,7 @@ async function process() {
     } catch (e) {
       console.error(`[SYNC] ${current.kind} ${current.id}:`, e);
     }
+    attempts.set(`${current.kind}:${current.id}`, Date.now());
     current = null;
   }
   processing = false;

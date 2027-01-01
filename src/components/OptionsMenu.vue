@@ -1,7 +1,7 @@
 <template>
   <div ref="root" class="options" @keydown="onKeydown" @focusout="onFocusout">
-    <button ref="trigger" type="button" class="bar-btn" aria-haspopup="menu" :aria-expanded="open" @click="toggle">
-      <AppIcon name="options" />Options
+    <button ref="trigger" type="button" class="bar-btn icon" aria-haspopup="menu" aria-label="Options" data-tip="Options" :aria-expanded="open" @click="toggle">
+      <AppIcon name="options" />
     </button>
     <ul v-if="open" class="menu" role="menu" aria-label="Options">
       <template v-for="(item, i) in items" :key="item.label">
@@ -23,7 +23,6 @@ import { useDataFiles } from '../composables/useDataFiles';
 import { useRiotKey } from '../composables/useRiotKey';
 import { useSessions } from '../composables/useSessions';
 
-const emit = defineEmits(['tour']);
 const { desktop } = useAccounts();
 const { exportData, importData } = useDataFiles();
 const { editRiotKey } = useRiotKey();
@@ -39,7 +38,6 @@ const items = computed(() => [
   { label: 'Exporter les données', run: exportData },
   { label: 'Importer les données', run: () => fileInput.value.click() },
   { label: 'Clé API Riot', run: editRiotKey },
-  { label: 'Revoir la visite guidée', run: () => emit('tour') },
   ...(desktop ? [
     { label: 'Refaire toutes les sessions', run: redoAllSessions, disabled: redoingAll.value, separated: true },
     { label: 'Se déconnecter de Riot', run: signOut, disabled: redoingAll.value }

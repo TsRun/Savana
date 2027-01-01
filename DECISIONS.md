@@ -86,7 +86,7 @@
 - **Choix** : une ligne par compte, un panneau à droite pour le compte sélectionné, une seule barre en haut qui sert aussi de barre de titre. Charte dans `docs/DESIGN.md`.
 - **Effets pour l'utilisateur** :
   - Plus de carte qui se retourne : identifiants et notes se modifient dans le panneau, avec un bouton pour enregistrer.
-  - Le bouton de la ligne dit l'état : « Se connecter », « Connecté » (seulement si le client LoL le confirme) ou « Session à refaire » (absente ou de plus de 7 jours).
+  - Le bouton de la ligne dit l'état : « Se connecter », « Connecté » (seulement si le client LoL le confirme) ou « Session à refaire » (absente ou refusée par Riot, voir la décision du 2027-01-01).
   - Les réglages LoL suivent le compte sélectionné et ne s'écrivent que s'il est connecté à LoL.
   - Une actualisation qui n'a mis à jour aucun compte affiche une erreur, au lieu d'annoncer une réussite.
 
@@ -95,3 +95,93 @@
 - **Question** : les notes saisies n'étaient enregistrées nulle part et disparaissaient à la fermeture.
 - **Options envisagées** : une colonne dans la base (écarté : la refonte ne devait pas changer la base ni le format d'export) ; un fichier local.
 - **Choix** : `{userData}/notes.json`, rangé par clé de compte. Contrepartie : les notes ne sont pas dans l'export.
+
+## 2026-12-29 : un changement de compte ouvre toujours LoL
+
+- **Question** : après un changement de compte, seul le client Riot s'ouvrait parfois, alors que Savana annonçait un succès ou abandonnait au bout de 90 secondes.
+- **Choix** : Savana n'annonce le succès que lorsque la fenêtre de LoL est ouverte, et insiste tant qu'elle ne l'est pas (20 minutes au plus, pour laisser passer une mise à jour, avec un bouton « Arrêter »). Si Riot refuse la session, Savana le dit, propose de la refaire, puis ouvre LoL. « Session à refaire » ouvre aussi LoL à la fin.
+- **Seule exception** : « Refaire toutes les sessions » s'arrête au client Riot, car les comptes défilent un par un.
+- **Effets pour l'utilisateur** : une session n'est jugée refusée qu'après 30 secondes sans connexion, le temps que Riot la valide.
+
+## 2026-12-29 : une actualisation finit toujours
+
+- **Question** : « Actualiser » pouvait tourner sans fin, ou se relancer toutes les 5 minutes sur des joueurs à jour ou en échec.
+- **Choix** : l'actualisation automatique saute les comptes et les amis actualisés, ou essayés sans succès, depuis moins de 10 minutes. Une requête à Riot attend 15 secondes au plus. Si Riot ne répond pas ou limite encore les requêtes après une attente, Savana arrête de l'interroger au moins une minute et garde les données connues.
+- **Effets pour l'utilisateur** : le bouton « Actualiser » reprend toujours tout. Un compte pour lequel Riot n'a rien donné garde son ancienne date.
+
+## 2026-12-29 : jamais la session d'un autre compte
+
+- **Question** : une session pouvait être enregistrée sous le mauvais compte, ou remplacée alors que personne n'était connecté.
+- **Choix** : personne de connecté, ou un autre compte de Savana connecté : refus, la session existante reste. Compte que Savana ne reconnaît pas : elle montre le pseudo connecté et le compte visé, puis demande. Dans « Refaire toutes les sessions », elle ne l'enregistre pas et le dit dans le bilan.
+- **Pourquoi demander au lieu de refuser** : un pseudo changé depuis peu, sans clé Riot API valide, rend un compte légitime impossible à reconnaître.
+
+## 2026-12-29 : une seule Savana ouverte à la fois
+
+- **Question** : lancée deux fois, chaque fenêtre gardait sa copie de la base, et la dernière à écrire effaçait les changements de l'autre.
+- **Choix** : un second lancement ramène la fenêtre déjà ouverte au premier plan. La version de développement, qui a sa propre base, peut tourner à côté.
+
+## 2026-12-29 : une copie de la dernière base valide
+
+- **Question** : un fichier de base vide était pris pour une première utilisation (comptes perdus sans message), et un fichier abîmé empêchait Savana de s'ouvrir, sans explication.
+- **Choix** : à chaque lancement, Savana vérifie la base puis en garde une seule copie, `smurfs.db.bak`. Une base sans compte ne remplace jamais cette copie. Si la base est illisible, Savana le dit et propose de reprendre la copie, sans rien changer avant l'accord. Le fichier abîmé est mis de côté, pas effacé.
+- **Effets pour l'utilisateur** : au pire, il perd les changements faits depuis le dernier lancement.
+
+## 2026-12-29 : un import n'efface rien
+
+- **Question** : importer un ancien export effaçait des identifiants, remplaçait des rangs récents, et créait des doublons si la clé Riot API avait changé.
+- **Choix** : pour un compte ou un ami déjà connu, le rang et les stats du fichier ne sont pris que s'ils sont plus récents. Un identifiant du fichier remplace l'actuel, sauf s'il est vide. L'ordre de la liste ne change pas, les nouveaux comptes vont à la fin. Si l'import échoue, rien n'est changé.
+
+## 2026-12-29 : une clé illisible arrête Savana
+
+- **Question** : quand Windows n'ouvrait pas la clé scellée, Savana en créait une autre. Les identifiants semblaient vides, et pouvaient être effacés pour de bon.
+- **Choix** : Savana ne démarre pas, explique pourquoi et propose de réessayer. Aucune clé n'est créée si une clé scellée existe. Si Windows a été réinstallé, le message dit quel fichier déplacer pour repartir avec les comptes, sans les identifiants.
+- **Un identifiant illisible** est signalé, gardé tel quel tant qu'il n'est pas saisi à nouveau, et bloque l'export, qui serait incomplet.
+
+## 2026-12-30 : LoL est demandé à Riot comme avec son bouton « Jouer »
+
+- **Question** : après un changement de compte, seul le client Riot s'ouvrait. Riot peut désactiver à distance le lancement automatique : il ignore alors la ligne de commande, et la renvoyer ne fait que ramener sa fenêtre devant.
+- **Choix** : une fois le compte connecté, Savana demande LoL à l'API locale de Riot. La ligne de commande ne sert plus qu'à ouvrir Riot. Une demande acceptée n'est jamais répétée, sauf si LoL ou Riot se ferme, pour ne pas lancer LoL deux fois pendant une mise à jour.
+- **Effets pour l'utilisateur** : si Riot refuse pendant une minute, Savana le dit et propose de cliquer sur « Jouer » dans Riot.
+
+## 2027-01-01 : LoL qui se referme aussitôt est relancé en quelques secondes
+
+- **Question** : lors d'un essai réel, LoL s'est refermé dès son démarrage et Riot est resté en arrière-plan, où il n'écoute plus les demandes. LoL n'est arrivé qu'après 65 secondes.
+- **Choix** : Savana reconnaît cet état en 4 secondes, réveille Riot en relançant son programme, puis redemande LoL. Trois relances au plus, de plus en plus espacées. Si Riot ne se réveille pas en 20 secondes, il est fermé et rouvert une seule fois.
+- **Effets pour l'utilisateur** : la barre d'état dit que LoL s'est refermé et que Savana le relance. S'il se referme à chaque fois, Savana s'arrête et le dit. Un journal local (`launch.log`, sans nom de compte ni identifiant) garde les étapes pour comprendre un échec.
+- **Pas encore prouvé avec le vrai Riot depuis Savana** : que relancer son programme sans argument le réveille, et ce que répond son API quand il dort. Les mesures publiques du projet `Crauzer/ritoclient` vont dans ce sens (services absents, réveil en moins de 3 secondes), d'où la fermeture de secours. La raison pour laquelle LoL se referme au premier démarrage reste inconnue.
+
+## 2027-01-01 : une vieille session reste utilisable
+
+- **Question** : après 7 jours, la ligne ne proposait plus que « Session à refaire », alors que la session marche parfois encore et que rien ne permet de le savoir à l'avance.
+- **Options envisagées** : allonger le délai ; tester la session auprès de Riot avant de l'afficher (écarté : on n'interroge pas ses serveurs avec les jetons) ; laisser essayer et ne retenir que les vrais refus.
+- **Choix** : « Se connecter » reste disponible quel que soit l'âge, affiché discrètement après 7 jours (« Session de 12 jours »). « Session à refaire » n'apparaît que sans session, ou si Riot a refusé celle-ci. Le refus est retenu après un redémarrage et s'efface dès que la session est réenregistrée ou que LoL s'ouvre avec elle. Elle peut encore être essayée depuis le panneau du compte.
+- **Ce qui n'est pas un refus** : Riot muet, LoL qui se ferme, délai dépassé, arrêt, PC sans Internet, ou compte connecté puis déconnecté par Riot.
+- **Session renouvelée** : Riot peut remplacer ses jetons à chaque usage, et la copie de Savana restait l'ancienne. Une fois LoL ouvert, Savana suit le fichier de Riot pendant une minute et met sa copie à jour, seulement si LoL confirme que c'est le bon compte. Au moindre doute, l'ancienne copie reste.
+- **Limites** : un renouvellement plus tard dans la partie ou à la fermeture de Riot n'est pas repris. Le moment où Riot écrit son fichier n'a pas été vérifié sur un vrai compte.
+- **« Refaire toutes les sessions »** garde son périmètre : tous les comptes, en essayant d'abord la session enregistrée, même vieille ou refusée.
+
+## 2027-01-01 : réglages LoL modifiables dans Savana, et automatiques si on le veut
+
+- **Question** : « Mes réglages » ne pouvaient qu'être copiés depuis un compte, puis appliqués d'un clic compte par compte. Revoit la décision du 2026-12-29.
+- **Options envisagées** : garder le clic seul ; tout appliquer automatiquement ; une page modifiable avec le choix entre les deux.
+- **Choix** : un troisième onglet, « Réglages LoL », montre et modifie « Mes réglages ». Le clic reste le défaut. L'automatique est une option, désactivée au départ : elle concerne tous les comptes sauf ceux qu'on exclut, à chaque connexion et peu après chaque changement, toujours hors partie.
+- **Pourquoi** : Mathis a validé la page sur maquette. L'automatique imposé avait été écarté le 29/12, mais avec beaucoup de comptes le clic répété est pénible : chacun choisit.
+- **« Remettre » exclut le compte** : avec l'automatique actif, la connexion suivante effacerait aussitôt ce qu'on vient de remettre. Savana exclut donc ce compte, le dit, et l'interrupteur du panneau ou de la page le réinclut.
+- **Une seule ancienne version par série** : les changements sont enregistrés aussitôt, mais une version n'est créée qu'à l'application. Sinon vingt clics videraient les 20 versions gardées.
+- **Échec automatique** : un message, puis un nouvel essai à la prochaine connexion ou au prochain changement, jamais en boucle.
+- **Rien de deviné** : libellés, choix et bornes viennent des fichiers publics du client LoL (sources dans `electron/lolSettings/catalog.cjs`). Un réglage sans source, inconnu ou propre à un champion se voit dans « Autres » sans pouvoir être modifié.
+- **Touches** : LoL enregistre la touche physique avec son nom américain. Sur un clavier AZERTY, « A » s'écrit donc `[q]` et s'affiche « A ».
+- **Doublons** : le client LoL retire en silence l'ancienne touche. Savana signale les deux lignes et n'applique rien tant que le doublon reste.
+- **Pas encore vérifié avec un vrai LoL** : l'effet en jeu de chaque réglage modifié.
+
+## 2027-01-01 : moins de texte à l'écran
+
+- **Question** : l'application expliquait trop, l'essentiel se perdait dans les phrases d'aide.
+- **Choix** : une aide n'apparaît que si elle sert maintenant. Actualiser et Options deviennent des icônes, les confirmations tiennent en une phrase, la visite passe de 6 à 4 étapes. Règles dans `docs/DESIGN.md`, section Texte.
+- **Ce qui reste écrit** : étiquettes des champs, raison d'un bouton inactif, marche à suivre après une erreur, effet définitif d'une suppression, fermeture de Riot et LoL.
+
+## 2027-01-01 : supprimer les explications plutôt que les raccourcir
+
+- **Question** : des phrases courtes restaient inutiles, et l'état d'un bouton inactif occupait une ligne permanente.
+- **Choix** : trois cas seulement justifient un texte (section Texte de `docs/DESIGN.md`), ce qui remplace la règle précédente. La raison d'un bouton inactif passe au survol, les réussites déjà visibles ne sont plus annoncées, et « Automatique » disparaît du panneau quand le mode automatique est coupé.
+- **Visite** : une seule carte au premier lancement, « Ne te déconnecte jamais dans Riot », la seule chose impossible à deviner. « Revoir la visite guidée » quitte le menu Options.

@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { exec } = require('child_process');
+const { exec, spawn } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
 
@@ -20,22 +20,24 @@ function getAllPossibleRiotPaths() {
 }
 
 /**
- * Tue tous les processus Riot/League (Windows)
+ * Demande la fermeture de tous les processus Riot et LoL. Ne vérifie rien : voir riotLaunch.cjs.
  */
-async function killRiotClient() {
-  console.log('[Kill] Arrêt des processus Riot/LoL...');
-
+async function killProcesses() {
   const cmd = 'taskkill /F /IM RiotClientServices.exe /IM "Riot Client.exe" /IM LeagueClient.exe /IM "League of Legends.exe" /IM LeagueClientUx.exe /IM LeagueCrashHandler.exe /IM LeagueClientUxRender.exe /IM RiotClientUx.exe /IM RiotClientUxRender.exe /IM RiotClientCrashHandler.exe /T 2>nul';
+  // En erreur dès qu'un seul de ces processus est absent, donc presque toujours
+  await execPromise(cmd, { timeout: 10000, windowsHide: true }).catch(() => {});
+}
 
-  // First kill pass
-  try { await execPromise(cmd); } catch (e) { /* process not found is fine */ }
-  await new Promise(resolve => setTimeout(resolve, 1000));
+/** Lignes de `tasklist /FO CSV /NH` : "nom","pid","session",... */
+function parseTasklist(stdout) {
+  return [...stdout.matchAll(/^"([^"]+)","(\d+)"/gm)].map(([, name, pid]) => ({ name, pid: Number(pid) }));
+}
 
-  // Second pass to catch stragglers
-  try { await execPromise(cmd); } catch (e) { }
-  await new Promise(resolve => setTimeout(resolve, 500));
-
-  console.log('[Kill] Processus arrêtés.');
+async function listProcesses() {
+  const { stdout } = await execPromise('tasklist /FO CSV /NH', { timeout: 10000, windowsHide: true });
+  const processes = parseTasklist(stdout);
+  if (!processes.length) throw new Error('liste des processus vide');
+  return processes;
 }
 
 /**
@@ -67,109 +69,23 @@ function getRiotClientExecutable() {
 }
 
 /**
- * Lance League of Legends
+ * Lance le client Riot, ou transmet la commande à celui qui tourne déjà.
+ * Détaché et sans sortie redirigée : Riot survit à Savana et n'attend jamais qu'on lise ce qu'il écrit.
+ * @param {{ league?: boolean }} options league : lui demander d'ouvrir LoL
  */
-async function launchLeague() {
+function startRiot({ league = false } = {}) {
   const clientPath = getRiotClientExecutable();
-  if (!clientPath) {
-    throw new Error('Riot Client introuvable');
-  }
-
-  console.log('[Launch] Lancement de League via:', clientPath);
-  const command = `"${clientPath}" --launch-product=league_of_legends --launch-patchline=live`;
-  exec(command);
-  return true;
+  if (!clientPath) return Promise.reject(new Error('Riot Client introuvable'));
+  const args = league ? ['--launch-product=league_of_legends', '--launch-patchline=live'] : [];
+  console.log(`[Launch] ${clientPath} ${args.join(' ')}`);
+  return new Promise((resolve, reject) => {
+    const child = spawn(clientPath, args, { detached: true, stdio: 'ignore' });
+    child.once('error', (err) => reject(new Error(`Riot ne se lance pas (${err.code || err.message})`)));
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
 }
 
-/**
- * Extrait les tokens depuis le YAML
- */
-function extractFromYAMLContent(yamlContent) {
-  const tokens = {};
-  const patterns = {
-    persistLoginToken: /persist[-_]login[-_]token:\s*["']?([^"'\n\r]+)["']?/i,
-    rsoToken: /rso[-_]token:\s*["']?([^"'\n\r]+)["']?/i,
-    authToken: /auth[-_]token:\s*["']?([^"'\n\r]+)["']?/i
-  };
-
-  for (const [key, pattern] of Object.entries(patterns)) {
-    const match = yamlContent.match(pattern);
-    if (match && match[1]) {
-      tokens[key] = match[1].trim();
-    }
-  }
-  return Object.keys(tokens).length > 0 ? tokens : null;
-}
-
-/**
- * Extrait les tokens Riot
- */
-async function extractRiotTokens() {
-  try {
-    await killRiotClient();
-    await new Promise(resolve => setTimeout(resolve, 500));
-
-    const possiblePaths = getAllPossibleRiotPaths();
-    console.log(`[Tokens] Recherche dans ${possiblePaths.length} emplacements...`);
-
-    for (const riotPath of possiblePaths) {
-      const yamlPath = path.join(riotPath.config, 'RiotGamesPrivateSettings.yaml');
-      const backupPath = yamlPath + '.backup';
-
-      if (fs.existsSync(yamlPath)) {
-        try {
-          console.log('[Tokens] Lecture YAML:', yamlPath);
-          const content = fs.readFileSync(yamlPath, 'utf8');
-          const yamlTokens = extractFromYAMLContent(content);
-
-          // Supprimer et restaurer
-          console.log('[Tokens] Suppression des fichiers config...');
-          try {
-            fs.unlinkSync(yamlPath);
-            if (fs.existsSync(backupPath)) fs.unlinkSync(backupPath);
-          } catch (e) {
-            console.error('[Tokens] Erreur suppression:', e.message);
-          }
-
-          console.log('[Tokens] Restauration du fichier...');
-          fs.writeFileSync(yamlPath, content);
-
-          if (yamlTokens) {
-            console.log('[Tokens] Tokens extraits:', Object.keys(yamlTokens).length);
-            return yamlTokens;
-          }
-        } catch (e) {
-          console.error('[Tokens] Erreur:', e.message);
-        }
-      }
-    }
-
-    throw new Error('Aucun token trouvé');
-  } catch (error) {
-    console.error('[Tokens] Erreur:', error.message);
-    throw error;
-  }
-}
-
-/**
- * Lance juste le Riot Client (sans lancer League)
- */
-async function launchRiotClientOnly() {
-  const clientPath = getRiotClientExecutable();
-  if (!clientPath) {
-    throw new Error('Riot Client introuvable');
-  }
-
-  console.log('[Launch] Lancement du Riot Client uniquement:', clientPath);
-  exec(`"${clientPath}"`);
-  return true;
-}
-
-module.exports = {
-  extractRiotTokens,
-  killRiotClient,
-  getAllPossibleRiotPaths,
-  launchLeague,
-  launchRiotClientOnly,
-  getRiotClientExecutable
-};
+module.exports = { killProcesses, listProcesses, parseTasklist, getAllPossibleRiotPaths, startRiot };

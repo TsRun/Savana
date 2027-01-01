@@ -1,9 +1,10 @@
 <template>
   <TopBar v-model:view="view" :refreshing="isRefreshing" :update="update"
-    @queue="changeQueue" @refresh="refresh" @add="adding = true" @tour="touring = true" @install="desktop.installUpdate()" />
+    @queue="changeQueue" @refresh="refresh" @add="adding = true" @install="desktop.installUpdate()" />
 
   <AccountsView v-if="view === 'accounts'" :lol="lol" :loading="starting" @add="adding = true" @retry="start" />
-  <FriendsView v-else @add="adding = true" />
+  <FriendsView v-else-if="view === 'friends'" @add="adding = true" />
+  <LolSettingsView v-else :lol="lol" />
 
   <AddAccountDialog v-if="adding && view === 'accounts'" @close="adding = false" @added="onAccountAdded" />
   <AddFriendDialog v-if="adding && view === 'friends'" @close="adding = false" @added="onFriendAdded" />
@@ -20,6 +21,7 @@ import AddAccountDialog from './components/AddAccountDialog.vue';
 import AddFriendDialog from './components/AddFriendDialog.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import FriendsView from './components/FriendsView.vue';
+import LolSettingsView from './components/LolSettingsView.vue';
 import StatusBar from './components/StatusBar.vue';
 import ToastList from './components/ToastList.vue';
 import TopBar from './components/TopBar.vue';
@@ -32,7 +34,7 @@ import { useLolSettings } from './composables/useLolSettings';
 import { useRefresh } from './composables/useRefresh';
 import { useRiotKey } from './composables/useRiotKey';
 import { useToasts } from './composables/useToasts';
-import { splitRiotId } from './utils/riot';
+import { useUpdate } from './composables/useUpdate';
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 const TOUR_DELAY_MS = 1500;
@@ -43,10 +45,10 @@ const { dialog } = useConfirm();
 const { desktop, accounts, selected, selectedId, queue, search, loadError, fetchAccounts, loadNotes } = useAccounts();
 const { friends, fetchFriends } = useFriends();
 const { refreshing, activeFriends, refreshAccounts, refreshMissingAccounts, refreshFriends, refreshMissingFriends } = useRefresh();
-const { checkRiotKey } = useRiotKey();
+const { hasKey, checkRiotKey } = useRiotKey();
 const lol = useLolSettings({ accounts, selected });
 
-const view = ref('accounts');     // 'accounts' ou 'friends'
+const view = ref('accounts');     // 'accounts', 'friends' ou 'settings'
 const adding = ref(false);
 const touring = ref(false);
 const starting = ref(true);
@@ -54,19 +56,18 @@ const isRefreshing = computed(() => (view.value === 'friends' ? activeFriends.va
 
 // === DÉMARRAGE ===
 
-let tourSeen = true;
-let hasKey = false; // sans clé API Riot, rien à actualiser
 let autoRefresh;
 
 async function start() {
   starting.value = true;
+  let tourSeen;
   try {
     await initApi();
     const { preferences } = await request('/auth/me');
     queue.value = preferences?.stats_queue === 'flex' ? 'flex' : 'soloq';
     tourSeen = !!preferences?.tour_completed;
   } catch (err) {
-    loadError.value = `Savana n'a pas démarré correctement (${err.message}).`;
+    loadError.value = `Redémarre Savana (${err.message}).`;
     starting.value = false;
     return;
   }
@@ -74,25 +75,23 @@ async function start() {
   await Promise.all([fetchAccounts(), fetchFriends()]);
   starting.value = false;
 
-  hasKey = await checkRiotKey();
+  await checkRiotKey();
   if (!tourSeen) setTimeout(() => { touring.value = true; }, TOUR_DELAY_MS);
   clearInterval(autoRefresh);
   autoRefresh = setInterval(() => {
-    if (!hasKey) return;
-    if (view.value === 'friends') refreshFriends(undefined, { quiet: true });
+    if (!hasKey.value || isRefreshing.value) return;
+    if (view.value === 'friends') refreshFriends(undefined, { quiet: true, auto: true });
     else refreshAccounts();
   }, AUTO_REFRESH_MS);
-  if (hasKey) refreshAccounts();
+  if (hasKey.value) refreshAccounts();
 }
 
 const savePreferences = (preferences) => request('/preferences', { method: 'PUT', body: preferences })
   .catch(err => showToast(`Préférence non enregistrée : ${err.message}`, 'error'));
 
-async function finishTour() {
+function finishTour() {
   touring.value = false;
-  if (tourSeen) return;
-  tourSeen = true;
-  await savePreferences({ tour_completed: true });
+  return savePreferences({ tour_completed: true });
 }
 
 // === BARRE DU HAUT : agit sur l'onglet affiché ===
@@ -113,9 +112,8 @@ async function changeQueue(next) {
 }
 
 const refresh = async () => {
-  if (isRefreshing.value) return;
-  hasKey = await checkRiotKey();
-  if (!hasKey) return;
+  if (view.value === 'settings' || isRefreshing.value) return;
+  if (!await checkRiotKey()) return;
   if (view.value === 'friends') refreshFriends();
   else refreshAccounts(true);
 };
@@ -128,32 +126,23 @@ const onKeydown = (event) => {
 
 // === AJOUTS ===
 
-async function onAccountAdded({ riotId, withSession }) {
+async function onAccountAdded(riotId) {
   adding.value = false;
-  const { name } = splitRiotId(riotId);
-  showToast(withSession ? `${name} ajouté avec sa session` : `${name} ajouté`, 'success');
   await fetchAccounts();
   const added = accounts.value.find(a => a.Pseudo?.toLowerCase() === riotId.toLowerCase());
   if (added) selectedId.value = added.id;
   refreshAccounts();
 }
 
-async function onFriendAdded(riotId) {
+async function onFriendAdded() {
   adding.value = false;
-  showToast(`${splitRiotId(riotId).name} ajouté à tes amis`, 'success');
   await fetchFriends({ silent: true });
   refreshMissingFriends();
 }
 
 // === MISE À JOUR DE L'APPLICATION ===
 
-const update = ref(null); // { status: 'downloading' | 'ready', version, percent }
-desktop?.onUpdateStatus((next) => {
-  const before = update.value;
-  update.value = { ...before, ...next };
-  if (!before) showToast(`Mise à jour${next.version ? ` ${next.version}` : ''} en téléchargement`, 'info');
-  if (next.status === 'ready' && before?.status !== 'ready') showToast('Mise à jour prête à installer', 'success');
-});
+const { update } = useUpdate();
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);

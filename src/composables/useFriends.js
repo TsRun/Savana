@@ -19,7 +19,7 @@ async function fetchFriends({ silent = false } = {}) {
     friends.value = await request('/friends');
     loadError.value = '';
   } catch (err) {
-    loadError.value = `Impossible de charger les amis (${err.message}).`;
+    loadError.value = `${err.message}.`;
   } finally {
     loading.value = false;
   }
@@ -28,14 +28,12 @@ async function fetchFriends({ silent = false } = {}) {
 async function deleteFriend(friend) {
   const ok = await confirmed({
     title: `Retirer ${splitRiotId(friend.pseudo).name} ?`,
-    message: 'Ce joueur disparaît de ta liste d\'amis dans Savana. Rien ne change dans LoL.',
-    confirmText: 'Retirer cet ami',
+    confirmText: 'Retirer',
     type: 'danger'
   });
   if (!ok) return;
   try {
     await request(`/friends/${friend.id}`, { method: 'DELETE' });
-    showToast('Ami retiré', 'success');
   } catch (err) {
     showToast(`Ami non retiré : ${err.message}`, 'error');
   }

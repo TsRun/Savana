@@ -1,13 +1,10 @@
 import express from 'express';
 import db from '../models/database.js';
-import { getPuuidByRiotId, getRiotIdByPuuid } from '../utils/riotApi.js';
+import { getPuuidByRiotId } from '../utils/riotApi.js';
 import { syncPlayer, normalizeSmurfStats, RANKED_QUEUES } from '../utils/playerSync.js';
-import { registerSyncHandler, enqueueSync, activeSyncIds, queuedSyncIds, currentSyncId } from '../utils/syncQueue.js';
+import { registerSyncHandler, enqueueSync, isSyncDue, activeSyncIds, queuedSyncIds, currentSyncId } from '../utils/syncQueue.js';
 
 const router = express.Router();
-
-// Cache pour les refreshs (10 minutes minimum)
-const REFRESH_COOLDOWN = 10 * 60 * 1000;
 
 function requireAuth(req, res, next) {
   if (!req.session.user_id) {
@@ -15,19 +12,6 @@ function requireAuth(req, res, next) {
   }
   next();
 }
-
-/**
- * POST /api/smurfs/reset-all
- * Reset all rank and stats data (admin/debug endpoint)
- */
-router.post('/reset-all', requireAuth, (req, res) => {
-  try {
-    const count = db.resetAllSmurfData();
-    res.json({ success: true, message: `Reset ${count} smurfs data`, count });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
 
 /**
  * GET /api/smurfs
@@ -52,7 +36,7 @@ router.get('/', requireAuth, (req, res) => {
       Pseudo: smurf.pseudo,
       UserName: smurf.username,
       // Le mot de passe n'est jamais envoyé avec la liste : voir GET /:id/credentials
-      HasPassword: !!smurf.password,
+      HasPassword: !!smurf.password || smurf.unreadable.includes('password'),
       Elo_SoloQ: smurf.soloq_tier ? {
         tier: smurf.soloq_tier,
         rank: smurf.soloq_rank,
@@ -94,10 +78,10 @@ router.post('/', requireAuth, async (req, res) => {
     try {
       puuid = await getPuuidByRiotId(gameName, tagLine);
       if (!puuid) {
-        return res.status(404).json({ error: `Compte Riot introuvable : ${gameName}#${tagLine} (Verifiez l'orthographe ou l'API Key)` });
+        return res.status(404).json({ error: `Aucun compte Riot ne s'appelle ${gameName}#${tagLine}. Vérifie l'orthographe.` });
       }
     } catch (err) {
-      return res.status(400).json({ error: `Erreur API Riot: ${err.message}` });
+      return res.status(502).json({ error: err.message });
     }
   }
 
@@ -135,6 +119,9 @@ router.get('/:id/credentials', requireAuth, (req, res) => {
   if (!smurf || smurf.user_id !== userId) {
     return res.status(404).json({ error: 'Smurf non trouvé' });
   }
+  if (smurf.unreadable.length) {
+    return res.status(409).json({ error: 'ces identifiants ont été enregistrés avec une autre clé. Saisis-les à nouveau.' });
+  }
   res.set('Cache-Control', 'no-store');
   res.json({ username: smurf.username || '', password: smurf.password || '' });
 });
@@ -153,11 +140,7 @@ router.put('/:id/credentials', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'Smurf non trouvé' });
   }
 
-  db.updateSmurfCredentials(
-    smurfId,
-    username === undefined ? (smurf.username || '') : (username || ''),
-    password === undefined ? (smurf.password || '') : (password || '')
-  );
+  db.updateSmurfCredentials(smurfId, { username, password });
   res.json({ success: true });
 });
 
@@ -261,10 +244,9 @@ export async function refreshSmurfs(req, res) {
   // Mettre tous les comptes en file de synchronisation
   const smurfs = db.getUserSmurfs(userId);
   let queuedCount = 0;
-  const now = Date.now();
 
   for (const s of smurfs) {
-    if (force || !s.last_updated || (now - new Date(s.last_updated).getTime() > REFRESH_COOLDOWN)) {
+    if (force || isSyncDue('smurf', s.id, s.last_updated)) {
       enqueueSync('smurf', s.id);
       queuedCount++;
     }
@@ -303,73 +285,31 @@ router.get('/refresh-status', requireAuth, (req, res) => {
   res.json({ queued, current });
 });
 
-/**
- * PATCH /api/smurfs/:id/nickname
- * Manually update the Riot ID (nickname#tag) and re-resolve PUUID
- */
-router.patch('/:id/nickname', requireAuth, async (req, res) => {
-  const smurfId = parseInt(req.params.id);
-  const smurf = db.getSmurfById(smurfId);
-  if (!smurf || smurf.user_id !== req.session.user_id) {
-    return res.status(404).json({ error: 'Smurf non trouvé' });
-  }
-
-  const { riotId } = req.body;
-  if (!riotId || !riotId.includes('#')) {
-    return res.status(400).json({ error: 'Format invalide. Utilisez Pseudo#TAG' });
-  }
-
-  const [gameName, tagLine] = riotId.split('#');
-  try {
-    const newPuuid = await getPuuidByRiotId(gameName, tagLine);
-    if (!newPuuid) {
-      return res.status(404).json({ error: `Compte introuvable: ${riotId}` });
-    }
-
-    db.updateSmurfData(smurfId, { pseudo: riotId });
-    if (newPuuid !== smurf.puuid) {
-      db.updateSmurfPuuid(smurfId, newPuuid);
-    }
-
-    res.json({ success: true, pseudo: riotId, puuid: newPuuid });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+// L'API peut être occupée par une actualisation ou en attente : au-delà, on se contente du pseudo connu
+const IDENTIFY_TIMEOUT_MS = 6000;
 
 /**
- * POST /api/smurfs/sync-riot-id
- * Takes a PUUID (from lockfile), resolves current Riot ID, updates matching smurf
+ * POST /api/smurfs/identify
+ * Compte de Savana connecté au client Riot, à partir de ce que dit Riot lui-même. `id` null : inconnu.
+ * Le PUUID local ne suffit pas : l'API Riot chiffre les PUUID selon la clé, celui en base peut donc différer.
  */
-router.post('/sync-riot-id', requireAuth, async (req, res) => {
-  const { puuid } = req.body;
-  if (!puuid) return res.status(400).json({ error: 'puuid required' });
+router.post('/identify', requireAuth, async (req, res) => {
+  const { puuid, riotId } = req.body;
+  const smurfs = db.getUserSmurfs(req.session.user_id);
+  let match = puuid && smurfs.find(s => s.puuid === puuid);
 
-  try {
-    const currentRiotId = await getRiotIdByPuuid(puuid);
-    if (!currentRiotId) {
-      return res.json({ success: false, error: 'Could not resolve Riot ID' });
-    }
-
-    // Find matching smurf by PUUID
-    const smurfs = db.getUserSmurfs(req.session.user_id);
-    const match = smurfs.find(s => s.puuid === puuid);
-
-    if (match && currentRiotId !== match.pseudo) {
-      console.log(`[SYNC] Riot ID updated: ${match.pseudo} -> ${currentRiotId}`);
-      db.updateSmurfData(match.id, { pseudo: currentRiotId });
-      return res.json({ success: true, oldPseudo: match.pseudo, newPseudo: currentRiotId, smurfId: match.id });
-    }
-
-    // Maybe PUUID changed — try to find by old Riot ID
-    if (!match) {
-      return res.json({ success: false, error: 'No matching account found for this PUUID' });
-    }
-
-    return res.json({ success: true, pseudo: currentRiotId, unchanged: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+  if (!match && riotId?.includes('#')) {
+    // Le PUUID avant le pseudo : deux comptes ont pu échanger le leur depuis la dernière actualisation
+    const resolved = await Promise.race([
+      getPuuidByRiotId(...riotId.split('#'), { fresh: true }).catch(() => null),
+      new Promise(resolve => setTimeout(resolve, IDENTIFY_TIMEOUT_MS, null))
+    ]);
+    match = (resolved && smurfs.find(s => s.puuid === resolved))
+      || smurfs.find(s => s.pseudo.trim().toLowerCase() === riotId.trim().toLowerCase());
   }
+
+  if (match && riotId && match.pseudo !== riotId) db.renameSmurf(match.id, riotId);
+  res.json({ id: match?.id ?? null });
 });
 
 export default router;

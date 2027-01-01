@@ -25,18 +25,25 @@ async function initApi() {
   }
 }
 
-const send = (path, { method = 'GET', body } = {}) => fetch(apiUrl.value + path, {
+// Les lectures répondent tout de suite. Un ajout, lui, attend son tour dans la file des requêtes Riot : pas de limite.
+const TIMEOUT_MS = 30000;
+
+/** timeout : délai maximal en ms, 0 pour aucun. */
+const send = (path, { method = 'GET', body, timeout = method === 'GET' ? TIMEOUT_MS : 0 } = {}) => fetch(apiUrl.value + path, {
   method,
   credentials: 'include',
+  ...(timeout && { signal: AbortSignal.timeout(timeout) }),
   ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 });
 
 /** Appelle le backend et rend le JSON. Lève une erreur avec `status` et `data` si la réponse est en échec. */
 async function request(path, options) {
-  const res = await send(path, options);
+  const res = await send(path, options).catch(err => {
+    throw err.name === 'TimeoutError' ? new Error('Savana ne répond pas') : err;
+  });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(data?.error || `Erreur ${res.status}`), { status: res.status, data });
   return data;
 }
 
-export const useApi = () => ({ initApi, send, request });
+export const useApi = () => ({ TIMEOUT_MS, initApi, send, request });

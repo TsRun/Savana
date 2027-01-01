@@ -7,7 +7,6 @@ import { initDb, getOrCreateLocalUser } from './models/database.js';
 import authRoutes from './routes/auth.js';
 import smurfsRoutes from './routes/smurfs.js';
 import preferencesRoutes from './routes/preferences.js';
-import riotClientRoutes from './routes/riotClient.js';
 import friendsRoutes from './routes/friends.js';
 import dataRoutes from './routes/data.js';
 import settingsRoutes from './routes/settings.js';
@@ -18,6 +17,15 @@ const currentFilename = fileURLToPath(import.meta.url);
 const currentDirname = path.dirname(currentFilename);
 
 const app = express();
+
+// Un site web peut faire pointer son nom de domaine vers 127.0.0.1 (DNS rebinding) : ses requêtes
+// passent alors pour locales, sans en-tête Origin, et tout le monde est connecté d'office.
+// Seul le nom d'hôte demandé les trahit : à garder avant tout le reste.
+const LOCAL_HOST_REGEX = /^(localhost|127\.0\.0\.1)(:\d+)?$/i;
+app.use((req, res, next) => {
+  if (LOCAL_HOST_REGEX.test(req.headers.host || '')) return next();
+  res.status(403).json({ error: 'Adresse refusée' });
+});
 
 // Middleware (limite relevée pour l'import de fichiers d'export volumineux)
 app.use(express.json({ limit: '20mb' }));
@@ -81,7 +89,6 @@ app.get('/api/health', (req, res) => res.status(200).json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/smurfs', smurfsRoutes);
 app.use('/api/preferences', preferencesRoutes);
-app.use('/api/riot-client', riotClientRoutes);
 app.use('/api/friends', friendsRoutes);
 app.use('/api/data', dataRoutes);
 app.use('/api/settings', settingsRoutes);
@@ -108,11 +115,6 @@ if (process.env.ELECTRON_MODE) {
 import { refreshSmurfs } from './routes/smurfs.js';
 app.post('/api/refresh', refreshSmurfs);
 
-// Route de test
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'OK', timestamp: new Date().toISOString() });
-});
-
 // Démarrer le serveur après initialisation de la base de données
 async function startServer() {
   // Initialiser la base de données (async avec sql.js)
@@ -135,7 +137,12 @@ async function startServer() {
 // Démarrer le serveur
 const serverPromise = startServer();
 let server = null;
-serverPromise.then(s => { server = s; });
+serverPromise.then(s => { server = s; }, (err) => {
+  console.error('[SERVER] Démarrage impossible:', err.message);
+  if (!process.send) process.exit(1);
+  // Electron montre l'erreur à l'utilisateur
+  process.send({ type: 'START_ERROR', message: err.message, canRestore: !!err.canRestore }, () => process.exit(1));
+});
 
 // Graceful Shutdown
 let isShuttingDown = false;

@@ -23,6 +23,7 @@ storage/
 
 # Préférences Claude Code personnelles
 CLAUDE.local.md
+.claude/settings.local.json
 
 # Logs
 logs/
@@ -68,6 +69,7 @@ coverage/
 # Temp
 *.tmp
 *.temp
+*.stackdump
 .cache/
 .mcp.json
 .agentsroom/handoff-transcript-*.txt

@@ -31,6 +31,11 @@ function setupLolSettings({ ipcMain, userDataDir, send }) {
   handle('save', () => engine.save());
   handle('use-version', savedAt => engine.useVersion(savedAt));
   handle('apply', () => engine.apply());
+  handle('page', () => engine.page());
+  handle('edit', (id, change) => engine.edit(id, change));
+  handle('undo', id => engine.undo(id));
+  handle('set-automatic', on => engine.setAutomatic(on));
+  handle('set-excluded', (key, excluded) => engine.setExcluded(key, excluded));
   handle('put-back', (key, id) => engine.putBack(key, id));
 
   return engine;

@@ -7,17 +7,18 @@
           <span class="ellipsis" :title="account.Pseudo">{{ id.name }}</span>
           <button type="button" class="btn-icon" title="Copier le Riot ID" aria-label="Copier le Riot ID" @click="copy(account.Pseudo, 'Riot ID copié')"><AppIcon name="copy" /></button>
         </h2>
-        <p class="hint">{{ id.tag }}{{ id.tag && ', ' }}<span :class="freshness.tone">{{ freshness.label }}</span></p>
+        <p class="hint">{{ [id.tag, account.Level && `niveau ${account.Level}`].filter(Boolean).join(', ') }}</p>
+        <p v-if="freshness" class="hint" :class="freshness.tone">{{ freshness.label }}</p>
       </div>
     </header>
 
     <dl v-if="account.Stats" class="stats" title="Sur les 20 dernières parties">
       <div v-if="role">
-        <dt class="sub">Rôle principal</dt>
+        <dt class="sub">Rôle</dt>
         <dd><img :src="role.icon" alt="" width="16" height="16">{{ role.label }}, {{ Math.round(account.Stats.role_percentage || 0) }} %</dd>
       </div>
       <div>
-        <dt class="sub">K/D/A, 20 dernières</dt>
+        <dt class="sub">K/D/A</dt>
         <dd>{{ decimal(account.Stats.avg_kills) }} / {{ decimal(account.Stats.avg_deaths) }} / {{ decimal(account.Stats.avg_assists) }} <span class="sub">({{ decimal(account.Stats.kda) }})</span></dd>
       </div>
     </dl>
@@ -51,9 +52,12 @@
       </div>
     </form>
 
-    <LolSettingsSection v-if="lol.available" :lol="lol" :name="id.name" />
+    <LolSettingsSection v-if="lol.available" :lol="lol" />
 
     <footer>
+      <div v-if="desktop && refused">
+        <button type="button" class="btn-text" :disabled="redoingAll" @click="connect(account)">Essayer la session actuelle</button>
+      </div>
       <div v-if="desktop">
         <button type="button" class="btn-text" :disabled="redoingAll" @click="redoSession(account)">Refaire la session</button>
         <button v-if="account.hasSession" type="button" class="btn-text" :disabled="redoingAll" @click="forgetSession(account)">Effacer la session</button>
@@ -79,7 +83,7 @@ import LolSettingsSection from './LolSettingsSection.vue';
 import RankEmblem from './RankEmblem.vue';
 import { useAccounts } from '../composables/useAccounts';
 import { useClipboard } from '../composables/useClipboard';
-import { useSessions } from '../composables/useSessions';
+import { sessionState, useSessions } from '../composables/useSessions';
 import { useToasts } from '../composables/useToasts';
 import { roleInfo, shownRank, splitRiotId } from '../utils/riot';
 import { agoLabel, daysAgo } from '../utils/dates';
@@ -92,7 +96,7 @@ const props = defineProps({
 });
 
 const { desktop, notesAvailable, notes, saveNote, fetchCredentials, saveCredentials, fetchAccounts, deleteAccount } = useAccounts();
-const { redoingAll, redoSession, forgetSession } = useSessions();
+const { redoingAll, connect, redoSession, forgetSession } = useSessions();
 const { copy } = useClipboard();
 const { showToast } = useToasts();
 
@@ -104,10 +108,12 @@ const decimal = (n) => (n ?? 0).toLocaleString('fr-FR', { maximumFractionDigits:
 
 const freshness = computed(() => {
   const days = daysAgo(props.account.last_updated);
-  if (days === null) return { label: 'jamais actualisé', tone: '' };
-  return { label: days === 0 ? 'à jour aujourd\'hui' : `actualisé ${agoLabel(days)}`, tone: days >= 14 ? 'is-bad' : days >= 7 ? 'is-warning' : '' };
+  if (days !== null && days < 7) return null;
+  if (days === null) return { label: 'Jamais actualisé', tone: '' };
+  return { label: `Actualisé ${agoLabel(days)}`, tone: days >= 14 ? 'is-bad' : 'is-warning' };
 });
-const sessionLabel = computed(() => (props.account.hasSession
+const refused = computed(() => sessionState(props.account) === 'refused');
+const sessionLabel = computed(() => (refused.value ? 'Refusée par Riot' : props.account.hasSession
   ? `Session : ${agoLabel(daysAgo(props.account.sessionSavedAt) ?? 0)}`
   : 'Aucune session'));
 
@@ -169,7 +175,7 @@ const save = async () => {
   try {
     if (usernameChanged.value || passwordChanged.value) {
       await saveCredentials(props.account.id, {
-        username: username.value.trim(),
+        username: usernameChanged.value ? username.value.trim() : undefined,
         password: passwordChanged.value ? typed.value.password.trim() : undefined
       });
       if (passwordChanged.value) loaded.value = typed.value.password.trim();
@@ -177,7 +183,6 @@ const save = async () => {
     }
     if (noteChanged.value) await saveNote(props.account, note.value);
     reset();
-    showToast('Modifications enregistrées', 'success');
   } catch (err) {
     showToast(`Modifications non enregistrées : ${err.message}`, 'error');
   } finally {

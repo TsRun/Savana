@@ -29,25 +29,37 @@ let keyCache = null;
 const envKey = process.env.SAVANA_DB_KEY;
 delete process.env.SAVANA_DB_KEY;
 
-function getKey() {
+/**
+ * Clé existante, ou null s'il n'y en a encore aucune. Lève une erreur si une clé existe mais ne sert pas :
+ * en créer une autre rendrait illisibles les identifiants déjà enregistrés.
+ */
+export function readKey() {
   if (keyCache) return keyCache;
   if (envKey && /^[0-9a-f]{64}$/i.test(envKey)) {
     keyCache = Buffer.from(envKey, 'hex');
     return keyCache;
   }
-  const dir = path.dirname(config.dbPath);
-  const keyPath = path.join(dir, '.savana_key');
+  const keyPath = path.join(path.dirname(config.dbPath), '.savana_key');
 
+  if (fs.existsSync(`${keyPath}.sealed`)) {
+    throw new Error('La clé qui protège tes identifiants est scellée par Windows et n\'a pas pu être ouverte.');
+  }
   if (fs.existsSync(keyPath)) {
     const hex = fs.readFileSync(keyPath, 'utf8').trim();
-    const buf = Buffer.from(hex, 'hex');
-    if (buf.length === 32) {
-      keyCache = buf;
-      return buf;
+    if (/^[0-9a-f]{64}$/i.test(hex)) {
+      keyCache = Buffer.from(hex, 'hex');
+      return keyCache;
     }
     throw new Error('Clé de chiffrement invalide (.savana_key corrompu)');
   }
 
+  return null;
+}
+
+function getKey() {
+  const existing = readKey();
+  if (existing) return existing;
+  const keyPath = path.join(path.dirname(config.dbPath), '.savana_key');
   const key = crypto.randomBytes(32);
   fs.writeFileSync(keyPath, key.toString('hex'), { mode: 0o600 });
   console.warn('[CRYPTO] Clé de chiffrement générée (.savana_key).');
@@ -57,6 +69,11 @@ function getKey() {
 
 export function isEncrypted(value) {
   return typeof value === 'string' && value.startsWith(PREFIX);
+}
+
+/** Secret enregistré, mais que la clé actuelle n'ouvre pas : à garder tel quel, jamais à remplacer par du vide. */
+export function isUnreadable(value) {
+  return isEncrypted(value) && decrypt(value) === null;
 }
 
 export function encrypt(plaintext) {

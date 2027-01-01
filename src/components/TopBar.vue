@@ -15,17 +15,17 @@
     <button v-if="update?.status === 'ready'" type="button" class="bar-btn update" @click="emit('install')">Installer la mise à jour</button>
     <span v-else-if="update" class="update sub" role="status">Mise à jour {{ update.percent || 0 }} %</span>
 
-    <label class="bar-btn queue">
+    <label v-if="view !== 'settings'" class="bar-btn queue">
       <select :value="queue" aria-label="File classée" @change="emit('queue', $event.target.value)">
         <option v-for="(label, id) in QUEUES" :key="id" :value="id">{{ label }}</option>
       </select>
       <AppIcon name="chevron" :size="14" />
     </label>
-    <button type="button" class="bar-btn" :disabled="refreshing" title="Ctrl+R" @click="emit('refresh')">
-      <AppIcon name="sync" :class="{ spin: refreshing }" />Actualiser
+    <button v-if="view !== 'settings'" type="button" class="bar-btn icon" :disabled="refreshing" aria-label="Actualiser" data-tip="Actualiser (Ctrl+R)" @click="emit('refresh')">
+      <AppIcon name="sync" :class="{ spin: refreshing }" />
     </button>
-    <OptionsMenu @tour="emit('tour')" />
-    <button type="button" class="bar-btn add" @click="emit('add')"><AppIcon name="plus" />Ajouter</button>
+    <OptionsMenu />
+    <button v-if="view !== 'settings'" type="button" class="bar-btn add" @click="emit('add')"><AppIcon name="plus" />Ajouter</button>
 
     <div v-if="windowButtons" class="window">
       <button type="button" aria-label="Réduire" @click="windowButtons.minimizeWindow()"><AppIcon name="minimize" :size="14" /></button>
@@ -44,14 +44,15 @@ import { QUEUES } from '../utils/riot';
 
 // Sert aussi de barre de titre : la fenêtre se déplace en la tirant
 defineProps({ refreshing: Boolean, update: { type: Object, default: null } });
-const emit = defineEmits(['queue', 'refresh', 'add', 'tour', 'install']);
+const emit = defineEmits(['queue', 'refresh', 'add', 'install']);
 const view = defineModel('view', { type: String, required: true });
 
 const { desktop, queue, search } = useAccounts();
 
 const TABS = [
   { id: 'accounts', label: 'Comptes', searchLabel: 'Chercher un compte' },
-  { id: 'friends', label: 'Amis', searchLabel: 'Chercher un ami' }
+  { id: 'friends', label: 'Amis', searchLabel: 'Chercher un ami' },
+  ...(desktop?.lolSettings ? [{ id: 'settings', label: 'Réglages LoL', searchLabel: 'Chercher un réglage' }] : [])
 ];
 const current = computed(() => TABS.find(t => t.id === view.value));
 // Linux garde les boutons de son gestionnaire de fenêtres
@@ -112,6 +113,7 @@ nav { display: flex; gap: 6px; }
 .queue select { appearance: none; height: 34px; padding: 0 28px 0 12px; border: 0; border-radius: var(--radius); background: none; cursor: pointer; }
 .queue select option { background: var(--surface-active); color: var(--text); }
 .queue svg { position: absolute; right: 9px; pointer-events: none; }
+.topbar :deep(.icon) { padding: 0 10px; }
 .topbar .add { background: var(--surface-active); color: var(--text); font-weight: 500; }
 .topbar .add:hover:not(:disabled) { background: var(--line); }
 .topbar .update { color: var(--green); white-space: nowrap; }

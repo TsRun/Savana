@@ -112,6 +112,5 @@ export const config = {
   sessionSecret: resolveSessionSecret(),
   dbPath: process.env.USER_DATA_PATH
     ? path.join(process.env.USER_DATA_PATH, 'smurfs.db')
-    : path.join(_dirname, '../smurfs.db'),
-  matchHistoryCount: 100
+    : path.join(_dirname, '../smurfs.db')
 };

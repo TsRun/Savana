@@ -1,14 +1,13 @@
 <template>
   <AppDialog title="Ajouter un compte" @close="emit('close')">
     <section v-if="desktop" class="import">
-      <p class="hint">Déjà connecté à ce compte dans Riot ? Savana l'ajoute avec sa session.</p>
       <button type="button" class="btn btn-plain btn-wide" :disabled="!!busy" @click="importConnected">
-        {{ busy === 'import' ? 'Lecture du compte en cours' : 'Ajouter le compte connecté à Riot' }}
+        {{ busy === 'import' ? 'Lecture en cours' : 'Ajouter le compte connecté à Riot' }}
       </button>
     </section>
 
     <form @submit.prevent="submit">
-      <p v-if="desktop" class="or">Ou saisis-le</p>
+      <p v-if="desktop" class="or">ou</p>
       <RiotIdInput v-model="riotId" />
       <div class="field">
         <label :for="`${id}-username`">Identifiant (facultatif)</label>
@@ -24,7 +23,7 @@
         </div>
       </div>
       <p v-if="error" class="is-bad" role="alert">{{ error }}</p>
-      <button type="submit" class="btn btn-main btn-wide" :disabled="!!busy">{{ busy === 'add' ? 'Ajout en cours' : 'Ajouter ce compte' }}</button>
+      <button type="submit" class="btn btn-main btn-wide" :disabled="!!busy">{{ busy === 'add' ? 'Ajout en cours' : 'Ajouter' }}</button>
     </form>
   </AppDialog>
 </template>
@@ -36,11 +35,13 @@ import AppIcon from './AppIcon.vue';
 import RiotIdInput from './RiotIdInput.vue';
 import { useApi } from '../composables/useApi';
 import { useAccounts } from '../composables/useAccounts';
+import { notLoggedIn, useSessions } from '../composables/useSessions';
 
-// added : { riotId, withSession }
+// added : Riot ID du compte ajouté
 const emit = defineEmits(['close', 'added']);
 const { request } = useApi();
 const { desktop } = useAccounts();
+const { readRiotAccount } = useSessions();
 
 const id = useId();
 const riotId = ref('');
@@ -71,21 +72,22 @@ const add = (fullRiotId) => request('/smurfs', {
 const submit = () => run('add', async () => {
   if (!riotId.value) throw new Error('Indique le nom et le tag.');
   await add(riotId.value);
-  return { riotId: riotId.value, withSession: false };
+  return riotId.value;
 });
 
 const importConnected = () => run('import', async () => {
-  const current = await request('/riot-client/current-account');
-  if (!current.gameName || !current.tagLine) throw new Error('Compte introuvable dans Riot. Connecte-toi dans Riot, puis réessaie.');
-  const fullRiotId = `${current.gameName}#${current.tagLine}`;
+  const current = await readRiotAccount();
+  if (!current.loggedIn) throw new Error(`${notLoggedIn(current)}. Connecte-toi dans Riot, puis réessaie.`);
+  if (!current.riotId) throw new Error('Nom du compte pas encore connu. Réessaie dans quelques secondes, ou saisis-le.');
+  const fullRiotId = current.riotId;
   // Compte déjà enregistré (409) : on met seulement sa session à jour
   const { SessionKey } = await add(fullRiotId).catch(err => {
     if (err.status === 409 && err.data?.SessionKey) return err.data;
     throw err;
   });
   const saved = await desktop.saveSession(SessionKey);
-  if (!saved.success) throw new Error(`Compte ajouté, mais sa session n'a pas pu être enregistrée : ${saved.error}`);
-  return { riotId: fullRiotId, withSession: true };
+  if (!saved.success) throw new Error(`Compte ajouté, mais pas sa session : ${saved.error}`);
+  return fullRiotId;
 });
 </script>
 

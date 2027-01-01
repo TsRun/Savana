@@ -10,8 +10,8 @@ const { confirmed } = useConfirm();
 
 const desktop = window.electronAPI?.isElectron ? window.electronAPI : null;
 
-// Au-delà, Riot refuse souvent la session enregistrée
-export const SESSION_MAX_DAYS = 7;
+// Au-delà, l'âge de la session est affiché : elle marche encore parfois, elle reste donc utilisable
+export const SESSION_OLD_DAYS = 7;
 
 const accounts = ref([]);
 const loadError = ref('');
@@ -37,8 +37,11 @@ const withSessions = async (list) => {
   if (!desktop) return list;
   try {
     await migrateSessions(list);
-    const saved = new Map((await desktop.getSavedSessions()).map(s => [s.name, s.savedAt]));
-    return list.map(a => ({ ...a, hasSession: saved.has(a.SessionKey), sessionSavedAt: saved.get(a.SessionKey) || null }));
+    const saved = new Map((await desktop.getSavedSessions()).map(s => [s.name, s]));
+    return list.map(a => {
+      const session = saved.get(a.SessionKey);
+      return { ...a, hasSession: !!session, sessionSavedAt: session?.savedAt || null, sessionRefused: !!session?.refused };
+    });
   } catch (err) {
     console.error('Lecture des sessions impossible :', err);
     return list;
@@ -50,7 +53,7 @@ async function fetchAccounts() {
     accounts.value = await withSessions(await request('/smurfs'));
     loadError.value = '';
   } catch (err) {
-    loadError.value = `Impossible de charger les comptes (${err.message}).`;
+    loadError.value = `${err.message}.`;
   }
 }
 
@@ -92,7 +95,7 @@ async function moveAccount(id, targetId) {
 /** Chargés à la demande, jamais envoyés avec la liste. */
 const fetchCredentials = (id) => request(`/smurfs/${id}/credentials`);
 
-/** `password` absent : le backend garde celui qu'il a. */
+/** Un champ absent : le backend garde celui qu'il a. */
 const saveCredentials = (id, { username, password }) =>
   request(`/smurfs/${id}/credentials`, { method: 'PUT', body: { username, password } });
 
@@ -111,21 +114,25 @@ async function saveNote(account, text) {
 async function deleteAccount(account) {
   const ok = await confirmed({
     title: `Supprimer ${accountName(account)} ?`,
-    message: 'Ses identifiants, ses notes et sa session enregistrée seront effacés de Savana. Impossible de revenir en arrière.',
+    message: 'Ses identifiants, ses notes et sa session seront effacés définitivement.',
     confirmText: 'Supprimer le compte',
     type: 'danger'
   });
   if (!ok) return;
   try {
     await request(`/smurfs/${account.id}`, { method: 'DELETE' });
-    if (desktop && account.SessionKey) {
-      await desktop.deleteSession(account.SessionKey);
-      await saveNote(account, '');
-    }
-    showToast('Compte supprimé', 'success');
   } catch (err) {
     showToast(`Compte non supprimé : ${err.message}`, 'error');
+    return fetchAccounts();
   }
+  // Le compte n'existe plus : ce qui reste sur le disque est dit à part
+  const left = [];
+  if (desktop && account.SessionKey) {
+    const session = await desktop.deleteSession(account.SessionKey).catch(err => ({ success: false, error: err.message }));
+    if (!session.success) left.push(`sa session (${session.error || 'erreur inconnue'})`);
+    await saveNote(account, '').catch(err => left.push(`sa note (${err.message})`));
+  }
+  if (left.length) showToast(`Compte supprimé, mais pas ${left.join(' ni ')}`, 'error');
   await fetchAccounts();
 }
 

@@ -4,7 +4,7 @@
       <div v-if="accounts.length" class="head sub" aria-hidden="true">
         <span></span><span>Compte</span><span>Rang</span><span>Victoires</span><span>Champions</span><span></span>
       </div>
-      <p v-if="loadError && accounts.length" class="is-bad banner" role="alert">{{ loadError }}</p>
+      <p v-if="loadError && accounts.length" class="is-bad banner" role="alert">Comptes non actualisés : {{ loadError }}</p>
       <ul v-if="shownAccounts.length" ref="list" @keydown="onKeydown">
         <AccountRow v-for="account in shownAccounts" :key="account.id" :account="account" :queue="queue"
           :data-id="account.id"
@@ -25,11 +25,11 @@
       <EmptyState v-else-if="loadError" title="Comptes indisponibles" :text="loadError">
         <button type="button" class="btn btn-main" @click="emit('retry')">Réessayer</button>
       </EmptyState>
-      <EmptyState v-else-if="loading" title="Chargement des comptes" />
-      <EmptyState v-else-if="accounts.length" title="Aucun compte trouvé" :text="`Aucun nom ni identifiant ne contient « ${search} ».`">
+      <EmptyState v-else-if="loading" title="Chargement" />
+      <EmptyState v-else-if="accounts.length" title="Aucun compte trouvé">
         <button type="button" class="btn btn-plain" @click="search = ''">Effacer la recherche</button>
       </EmptyState>
-      <EmptyState v-else title="Ajoute ton premier compte" text="Savana garde ses identifiants et sa session, puis t'y connecte en un clic.">
+      <EmptyState v-else title="Aucun compte">
         <button type="button" class="btn btn-main" @click="emit('add')">Ajouter un compte</button>
       </EmptyState>
     </section>
